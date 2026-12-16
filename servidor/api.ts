@@ -119,7 +119,7 @@ async function registrarErro(env: Env, chave: string) {
 async function gastarConvite(env: Env, codigo: string, tipo: 'entrar' | 'nova_senha', userId: string) {
   const c = await env.DB.prepare(
     `UPDATE convites SET usado_por = ?, usado_em = ?
-     WHERE codigo = ? AND tipo = ? AND usado_por IS NULL AND expira_em > ?
+     WHERE codigo = ? AND tipo = ? AND usado_em IS NULL AND expira_em > ?
      RETURNING codigo, grupo_id, para_user`,
   ).bind(userId, agora(), codigo.trim().toUpperCase(), tipo, agora()).first<{ codigo: string; grupo_id: string; para_user: string | null }>();
   if (!c) throw new Erro(400, 'Código inválido, vencido ou já usado. Peça um novo.');
@@ -200,7 +200,7 @@ async function novaSenha(env: Env, req: Request) {
     throw new Erro(400, 'Código inválido, vencido ou já usado. Peça um novo.');
   }
   const c = await env.DB.prepare(
-    `SELECT codigo FROM convites WHERE codigo = ? AND tipo = 'nova_senha' AND para_user = ? AND usado_por IS NULL AND expira_em > ?`,
+    `SELECT codigo FROM convites WHERE codigo = ? AND tipo = 'nova_senha' AND para_user = ? AND usado_em IS NULL AND expira_em > ?`,
   ).bind(codigo.toUpperCase(), u.id, agora()).first();
   if (!c) {
     await registrarErro(env, 'senha:' + usuario);
@@ -596,7 +596,13 @@ const rotas: Record<string, Rota> = {
       env.DB.prepare(`SELECT treino_id, exercicio_id, serie, reps, segundos, carga_kg FROM series_feitas WHERE treino_id IN (${marcas}) ORDER BY id`).bind(...ids).all(),
       env.DB.prepare(`SELECT treino_id, exercicio_id, feedback FROM feedback_exercicio WHERE treino_id IN (${marcas}) ORDER BY id`).bind(...ids).all(),
     ]);
-    return json({ aluna, sobre, plano: await planoDe(env, { ...eu, id: alunaId }), treinos, series, feedbacks });
+    // Os textos que a IA escreveu (entendimento, comoMontei, porQue) partem do questionário inteiro e podem citar ciclo ou a história dela: não vão pro personal.
+    const plano = await planoDe(env, { ...eu, id: alunaId });
+    const planoParaPersonal = plano && {
+      ...plano, entendimento: [], comoMontei: [],
+      treinos: plano.treinos.map((t) => ({ ...t, itens: t.itens.map((i) => ({ ...i, porQue: '' })) })),
+    };
+    return json({ aluna, sobre, plano: planoParaPersonal, treinos, series, feedbacks });
   },
 
   'PUT aluna': async (env, eu, req, [alunaId]) => {
@@ -604,6 +610,15 @@ const rotas: Record<string, Rota> = {
     const { plano } = (await req.json()) as { plano: Plano };
     const limpo = conferirEdicao(plano);
     limpo.ajustadoPor = eu.nome;
+    // Mantém no servidor os textos da IA que o personal não recebe.
+    const atual = await planoDe(env, { ...eu, id: alunaId });
+    if (atual) {
+      limpo.entendimento = atual.entendimento;
+      limpo.comoMontei = atual.comoMontei;
+      limpo.geradoPor = atual.geradoPor;
+      const porQue = new Map(atual.treinos.flatMap((t) => t.itens.map((i) => [i.exercicioId, i.porQue] as const)));
+      for (const t of limpo.treinos) for (const i of t.itens) i.porQue = porQue.get(i.exercicioId) ?? '';
+    }
     const r = await env.DB.prepare('UPDATE planos SET plano = ? WHERE user_id = ? AND ativo = 1').bind(JSON.stringify(limpo), alunaId).run();
     if (!r.meta.changes) throw new Erro(400, 'Ela ainda não tem plano. Peça pra ela responder o questionário primeiro.');
     return json({ plano: limpo });
@@ -639,7 +654,7 @@ const rotas: Record<string, Rota> = {
     const b = (await req.json()) as { para?: string; tipo?: string; paraUser?: string };
     const tipo = b.tipo === 'nova_senha' ? 'nova_senha' : 'entrar';
     const personal = b.tipo === 'personal';
-    const pendentes = await env.DB.prepare('SELECT count(*) AS n FROM convites WHERE grupo_id = ? AND usado_por IS NULL AND expira_em > ?')
+    const pendentes = await env.DB.prepare('SELECT count(*) AS n FROM convites WHERE grupo_id = ? AND usado_em IS NULL AND expira_em > ?')
       .bind(eu.grupoId, agora()).first<{ n: number }>();
     if ((pendentes?.n ?? 0) >= 20) throw new Erro(400, 'Já tem 20 convites esperando. Apague algum antes de criar outro.');
     let para = (b.para ?? '').trim().slice(0, 60);
@@ -664,7 +679,7 @@ const rotas: Record<string, Rota> = {
 
   'DELETE convites': async (env, eu, _req, [codigo]) => {
     if (!eu.souDona) throw new Erro(403, 'Só a dona do grupo apaga convites.');
-    await env.DB.prepare('DELETE FROM convites WHERE codigo = ? AND grupo_id = ? AND usado_por IS NULL').bind(codigo, eu.grupoId).run();
+    await env.DB.prepare('DELETE FROM convites WHERE codigo = ? AND grupo_id = ? AND usado_em IS NULL').bind(codigo, eu.grupoId).run();
     return json({ ok: true });
   },
 

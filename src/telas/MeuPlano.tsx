@@ -177,7 +177,7 @@ function CartaoPersonal() {
           <button className={p.liberado ? 'chip marcado' : 'chip'} onClick={() => trocar(p)}>{p.liberado ? 'Liberado' : 'Liberar'}</button>
         </div>
       ))}
-      <p className="nota">Liberando, o personal vê seu plano, seus treinos e feedbacks, e pode ajustar o plano. Ciclo e Oura ele nunca vê. Dá pra tirar quando quiser.</p>
+      <p className="nota">Liberando, o personal vê seu plano, seus treinos, cargas e feedbacks, e pode ajustar o plano. Do questionário, ele vê objetivos, dores, histórico do corpo (inclui gestação e pós-parto, se você marcou) e mobilidade. Ciclo, Oura, sua história e as conversas com a coach ele nunca vê. Dá pra tirar quando quiser.</p>
     </div>
   );
 }
