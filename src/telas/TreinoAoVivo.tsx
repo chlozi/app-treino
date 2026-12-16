@@ -1,0 +1,255 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { aplicarFeedback } from '../../supabase/functions/_shared/adaptar.ts';
+import { POR_ID } from '../../supabase/functions/_shared/biblioteca.ts';
+import type { Feedback, Plano } from '../../supabase/functions/_shared/types.ts';
+import { useApp } from '../lib/contexto.tsx';
+import { atualizarSessao, registrarFeedbackExercicio, registrarSerie, salvarPlano } from '../lib/dados.ts';
+import { gravarTreinoAtivo, lerTreinoAtivo, type TreinoAtivo } from '../lib/treinoAtivo.ts';
+
+const FEEDBACKS: { valor: Feedback; rotulo: string }[] = [
+  { valor: 'facil', rotulo: 'Fácil' },
+  { valor: 'no_ponto', rotulo: 'No ponto' },
+  { valor: 'dificil', rotulo: 'Difícil' },
+  { valor: 'dor', rotulo: 'Doeu' },
+];
+
+function mmss(seg: number) {
+  const s = Math.max(0, Math.round(seg));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function vibrar() {
+  navigator.vibrate?.([200, 100, 200]);
+}
+
+export default function TreinoAoVivo() {
+  const { plano, respostas, setPlano } = useApp();
+  const nav = useNavigate();
+  const [t, setT] = useState<TreinoAtivo | null>(() => lerTreinoAtivo());
+  const [agora, setAgora] = useState(Date.now());
+  const [descansoAte, setDescansoAte] = useState<number | null>(null);
+  const [cronometro, setCronometro] = useState<{ idx: number; ate: number } | null>(null);
+  const [aberto, setAberto] = useState<number | null>(null);
+  const [fim, setFim] = useState<string[] | null>(null);
+  const atualRef = useRef(-1);
+
+  useEffect(() => {
+    const i = setInterval(() => setAgora(Date.now()), 500);
+    return () => clearInterval(i);
+  }, []);
+
+  const atual = t ? t.itens.findIndex((it, i) => t.feitas[i] < it.series || (!t.feedback[i] && POR_ID[it.exercicioId]?.bloco === 'Força')) : -1;
+
+  // Avisa o grupo em que exercício ela está.
+  useEffect(() => {
+    if (!t || atual < 0 || atual === atualRef.current) return;
+    const primeiro = atualRef.current === -1;
+    atualRef.current = atual;
+    atualizarSessao(t.sessaoId, { exercicio_atual: atual + 1 });
+    if (!primeiro) setTimeout(() => document.querySelector('.exercicio.atual')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+  }, [t, atual]);
+
+  // Fim do descanso e do cronômetro.
+  useEffect(() => {
+    if (descansoAte && agora >= descansoAte) {
+      setDescansoAte(null);
+      vibrar();
+    }
+    if (cronometro && agora >= cronometro.ate) {
+      const idx = cronometro.idx;
+      setCronometro(null);
+      vibrar();
+      marcarSerie(idx);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agora]);
+
+  if (fim) {
+    return (
+      <div>
+        <div className="centro">
+          <div className="medalha">✓</div>
+          <h1>Treino concluído!</h1>
+          <p className="sub">As amigas já estão vendo.</p>
+        </div>
+        <div className="cartao">
+          <h3>Ajustes para o próximo treino</h3>
+          <ul>{fim.map((n, i) => <li key={i}>{n}</li>)}</ul>
+        </div>
+        <button className="botao" onClick={() => nav('/amigas')}>Ver as amigas</button>
+        <button className="link" onClick={() => nav('/')}>Voltar ao início</button>
+      </div>
+    );
+  }
+
+  if (!t) {
+    return (
+      <div className="centro">
+        <p>Nenhum treino em andamento.</p>
+        <button className="botao" onClick={() => nav('/')}>Voltar</button>
+      </div>
+    );
+  }
+
+  function mudar(novo: TreinoAtivo) {
+    setT(novo);
+    gravarTreinoAtivo(novo);
+  }
+
+  function marcarSerie(idx: number) {
+    const it = t!.itens[idx];
+    if (t!.feitas[idx] >= it.series) return;
+    const feitas = [...t!.feitas];
+    feitas[idx]++;
+    mudar({ ...t!, feitas });
+    const e = POR_ID[it.exercicioId];
+    registrarSerie(t!.sessaoId, it.exercicioId, feitas[idx], e?.tipo === 'tempo' ? { segundos: it.alvo } : { reps: it.alvo, cargaKg: t!.cargas[idx] });
+    if (it.descansoSeg > 0 && (feitas[idx] < it.series || idx < t!.itens.length - 1)) setDescansoAte(Date.now() + it.descansoSeg * 1000);
+  }
+
+  function mudarCarga(idx: number, delta: number) {
+    const cargas = [...t!.cargas];
+    cargas[idx] = Math.max(0, Math.round((cargas[idx] + delta) * 2) / 2);
+    mudar({ ...t!, cargas });
+  }
+
+  function darFeedback(idx: number, fb: Feedback) {
+    const feedback = [...t!.feedback];
+    feedback[idx] = fb;
+    mudar({ ...t!, feedback });
+    registrarFeedbackExercicio(t!.sessaoId, t!.itens[idx].exercicioId, fb);
+  }
+
+  async function terminar(status: 'concluido' | 'abandonado') {
+    await atualizarSessao(t!.sessaoId, { status });
+    gravarTreinoAtivo(null);
+    if (status === 'abandonado') return nav('/');
+
+    // Leva o que aconteceu hoje para o plano: carga usada e feedback de cada exercício.
+    const notas: string[] = [];
+    if (plano && respostas) {
+      const novo: Plano = structuredClone(plano);
+      const treino = novo.treinos.find((x) => x.codigo === t!.codigo);
+      t!.itens.forEach((it, i) => {
+        const pos = treino?.itens.findIndex((x) => x.exercicioId === it.exercicioId) ?? -1;
+        if (!treino || pos < 0) return;
+        let item = { ...treino.itens[pos], cargaKg: t!.cargas[i] };
+        const fb = t!.feedback[i];
+        if (fb && fb !== 'no_ponto') {
+          const r = aplicarFeedback(item, fb, respostas);
+          item = r.item;
+          notas.push(r.nota);
+        }
+        treino.itens[pos] = item;
+      });
+      setPlano(novo);
+      await salvarPlano(novo);
+    }
+    setFim(notas.length ? notas : ['Tudo no ponto: o próximo treino segue igual, com a progressão normal do plano.']);
+  }
+
+  const decorrido = (agora - t.inicio) / 1000;
+  const feitos = t.itens.filter((it, i) => t.feitas[i] >= it.series).length;
+
+  return (
+    <div className="ao-vivo-tela">
+      <header className="topo-treino">
+        <button className="voltar" onClick={() => nav('/')}>‹</button>
+        <div>
+          <b>Treino {t.codigo} · {t.nome}</b>
+          <small>{mmss(decorrido)} · {feitos} de {t.itens.length} exercícios</small>
+        </div>
+      </header>
+      <div className="progresso"><div style={{ width: `${(feitos / t.itens.length) * 100}%` }} /></div>
+
+      <details className="mudancas">
+        <summary>O que mudou hoje</summary>
+        <ul>{t.mudancas.map((m, i) => <li key={i}>{m}</li>)}</ul>
+      </details>
+
+      {t.itens.map((it, i) => {
+        const e = POR_ID[it.exercicioId];
+        if (!e) return null;
+        const novoBloco = i === 0 || POR_ID[t.itens[i - 1].exercicioId]?.bloco !== e.bloco;
+        const cabecalho = novoBloco ? <h3 className="bloco">{e.bloco}</h3> : null;
+        const completo = t.feitas[i] >= it.series;
+        const expandido = aberto === i || (aberto === null && i === atual);
+        const alvo = e.tipo === 'tempo' ? mmss(it.alvo) : `${it.alvo} reps`;
+        const rodando = cronometro?.idx === i;
+
+        return (
+          <div key={i}>
+            {cabecalho}
+            <div className={`exercicio ${completo ? 'feito' : ''} ${i === atual ? 'atual' : ''}`}>
+              <button className="exercicio-topo" onClick={() => setAberto(expandido ? -1 : i)}>
+                <span className="check">{completo ? '✓' : i + 1}</span>
+                <span className="exercicio-nome">
+                  <b>{e.nome}</b>
+                  <small>{it.series}x {alvo}{t.cargas[i] > 0 ? ` · ${t.cargas[i]} kg` : ''}</small>
+                </span>
+              </button>
+
+              {expandido && (
+                <div className="exercicio-corpo">
+                  {e.video ? (
+                    <iframe className="video" src={`https://www.youtube-nocookie.com/embed/${e.video}?rel=0&modestbranding=1`} title={e.nome} allow="encrypted-media" allowFullScreen />
+                  ) : (
+                    <div className="video vazio">Vídeo em breve</div>
+                  )}
+                  <p className="dica">{e.dica}</p>
+                  {it.porQue && <p className="porque">Por que pra você: {it.porQue}</p>}
+
+                  {e.tipo === 'reps' && t.cargas[i] > 0 && (
+                    <div className="carga">
+                      <button onClick={() => mudarCarga(i, -1)}>−</button>
+                      <span>{t.cargas[i]} kg</span>
+                      <button onClick={() => mudarCarga(i, 1)}>+</button>
+                    </div>
+                  )}
+
+                  <div className="series">
+                    {Array.from({ length: it.series }, (_, s) => (
+                      <button key={s} className={s < t.feitas[i] ? 'serie feita' : 'serie'} disabled={s !== t.feitas[i] || rodando} onClick={() => marcarSerie(i)}>
+                        {s < t.feitas[i] ? '✓' : `Série ${s + 1}`}
+                      </button>
+                    ))}
+                  </div>
+
+                  {e.tipo === 'tempo' && !completo && (
+                    <button className="botao" disabled={rodando} onClick={() => setCronometro({ idx: i, ate: Date.now() + it.alvo * 1000 })}>
+                      {rodando ? mmss((cronometro!.ate - agora) / 1000) : `Iniciar ${mmss(it.alvo)}`}
+                    </button>
+                  )}
+
+                  {completo && e.bloco === 'Força' && (
+                    <div className="feedback">
+                      <p>Como foi?</p>
+                      <div className="chips">
+                        {FEEDBACKS.map((f) => (
+                          <button key={f.valor} className={t.feedback[i] === f.valor ? 'chip marcado' : 'chip'} onClick={() => darFeedback(i, f.valor)}>{f.rotulo}</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+
+      <button className="botao" onClick={() => terminar('concluido')}>{atual < 0 ? 'Concluir treino' : 'Concluir mesmo assim'}</button>
+      <button className="link" onClick={() => terminar('abandonado')}>Parar e não contar este treino</button>
+
+      {descansoAte && (
+        <div className="descanso">
+          <span>Descanso</span>
+          <b>{mmss((descansoAte - agora) / 1000)}</b>
+          <button onClick={() => setDescansoAte(descansoAte + 15000)}>+15s</button>
+          <button onClick={() => setDescansoAte(null)}>Pular</button>
+        </div>
+      )}
+    </div>
+  );
+}
