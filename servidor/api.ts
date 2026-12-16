@@ -28,6 +28,8 @@ interface Eu {
   grupoId: string | null;
   grupoNome: string | null;
   souDona: boolean;
+  /** Personal: vê e edita só o treino de quem liberou. Nunca vê ciclo nem Oura. */
+  souPersonal: boolean;
 }
 
 class Erro extends Error {
@@ -89,15 +91,16 @@ async function quemSou(env: Env, req: Request): Promise<Eu | null> {
   const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer /, '');
   if (!token) return null;
   const linha = await env.DB.prepare(
-    `SELECT u.id, u.nome, u.usuario, m.grupo_id, g.nome AS grupo_nome, g.dona
+    `SELECT u.id, u.nome, u.usuario, coalesce(m.grupo_id, p.grupo_id) AS grupo_id, g.nome AS grupo_nome, g.dona, p.user_id AS personal
      FROM acessos a JOIN usuarias u ON u.id = a.user_id
-     LEFT JOIN membros m ON m.user_id = u.id LEFT JOIN grupos g ON g.id = m.grupo_id
+     LEFT JOIN membros m ON m.user_id = u.id LEFT JOIN personais p ON p.user_id = u.id
+     LEFT JOIN grupos g ON g.id = coalesce(m.grupo_id, p.grupo_id)
      WHERE a.token_hash = ? LIMIT 1`,
-  ).bind(await sha256(token)).first<{ id: string; nome: string; usuario: string; grupo_id: string | null; grupo_nome: string | null; dona: string | null }>();
+  ).bind(await sha256(token)).first<{ id: string; nome: string; usuario: string; grupo_id: string | null; grupo_nome: string | null; dona: string | null; personal: string | null }>();
   if (!linha) return null;
   return {
     id: linha.id, nome: linha.nome, usuario: linha.usuario, grupoId: linha.grupo_id, grupoNome: linha.grupo_nome,
-    souDona: linha.dona === linha.id,
+    souDona: linha.dona === linha.id, souPersonal: !!linha.personal,
   };
 }
 
@@ -147,7 +150,12 @@ async function cadastro(env: Env, req: Request) {
   try {
     if (convite) {
       const c = await gastarConvite(env, convite, 'entrar', userId);
-      await env.DB.prepare('INSERT INTO membros (grupo_id, user_id) VALUES (?, ?)').bind(c.grupo_id, userId).run();
+      const papel = await env.DB.prepare('SELECT papel FROM convite_papel WHERE codigo = ?').bind(c.codigo).first<{ papel: string }>();
+      if (papel?.papel === 'personal') {
+        await env.DB.prepare('INSERT INTO personais (grupo_id, user_id) VALUES (?, ?)').bind(c.grupo_id, userId).run();
+      } else {
+        await env.DB.prepare('INSERT INTO membros (grupo_id, user_id) VALUES (?, ?)').bind(c.grupo_id, userId).run();
+      }
     } else {
       // Primeiro acesso de todos: quem cria o grupo vira a dona. Só funciona uma vez.
       const grupoId = id();
@@ -281,6 +289,42 @@ async function gerarPlano(env: Env, eu: Eu, req: Request) {
 // Roteador
 
 type Rota = (env: Env, eu: Eu, req: Request, p: string[]) => Promise<Response>;
+
+async function alunaLiberada(env: Env, eu: Eu, alunaId: string) {
+  if (!eu.souPersonal) throw new Erro(403, 'Só para o personal.');
+  const a = await env.DB.prepare(
+    'SELECT u.id, u.nome FROM acesso_personal a JOIN usuarias u ON u.id = a.aluna_id WHERE a.personal_id = ? AND a.aluna_id = ?',
+  ).bind(eu.id, alunaId ?? '').first<{ id: string; nome: string }>();
+  if (!a) throw new Erro(403, 'Ela não liberou o treino para você.');
+  return a;
+}
+
+const entre = (v: unknown, min: number, max: number, padrao: number) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : padrao;
+};
+
+/** Confere o plano que o personal mandou: só exercícios da biblioteca e números possíveis. */
+function conferirEdicao(plano: Plano): Plano {
+  if (!plano?.treinos?.length || plano.treinos.length > 7) throw new Erro(400, 'O plano precisa ter de 1 a 7 treinos.');
+  return {
+    entendimento: (plano.entendimento ?? []).map(String).slice(0, 10),
+    comoMontei: (plano.comoMontei ?? []).map(String).slice(0, 10),
+    geradoPor: plano.geradoPor === 'ia' ? 'ia' : 'regras',
+    treinos: plano.treinos.map((t) => {
+      const itens = (t.itens ?? []).filter((i) => POR_ID[i.exercicioId]).slice(0, 20).map((i) => ({
+        exercicioId: i.exercicioId,
+        series: Math.round(entre(i.series, 1, 10, 3)),
+        alvo: Math.round(entre(i.alvo, 1, 600, 10)),
+        descansoSeg: Math.round(entre(i.descansoSeg, 0, 600, 60)),
+        cargaKg: Math.round(entre(i.cargaKg, 0, 500, 0) * 2) / 2,
+        porQue: String(i.porQue ?? '').slice(0, 400),
+      }));
+      if (!itens.length) throw new Erro(400, `O treino ${t.codigo} ficou sem exercícios.`);
+      return { codigo: String(t.codigo).slice(0, 4), nome: String(t.nome).slice(0, 60), itens };
+    }),
+  };
+}
 
 const rotas: Record<string, Rota> = {
   'GET eu': async (env, eu) => json({ perfil: eu, respostas: await respostasDe(env, eu), plano: await planoDe(env, eu) }),
@@ -421,8 +465,9 @@ const rotas: Record<string, Rota> = {
               EXISTS (SELECT 1 FROM forcas f WHERE f.treino_id = t.id AND f.de_user = ?) AS mandei
        FROM treinos t JOIN usuarias u ON u.id = t.user_id
        WHERE t.iniciado_em > ? AND t.status <> 'abandonado' AND (t.user_id = ? OR (t.grupo_id IS NOT NULL AND t.grupo_id = ?))
+         AND (? = 0 OR t.user_id IN (SELECT aluna_id FROM acesso_personal WHERE personal_id = ?))
        ORDER BY t.iniciado_em DESC LIMIT 60`,
-    ).bind(eu.id, desde, eu.id, eu.grupoId).all();
+    ).bind(eu.id, desde, eu.id, eu.grupoId, eu.souPersonal ? 1 : 0, eu.id).all();
     return json({ treinos: results });
   },
 
@@ -471,6 +516,7 @@ const rotas: Record<string, Rota> = {
       env.DB.prepare("SELECT count(*) AS n FROM coach_mensagens WHERE user_id = ? AND papel = 'eu' AND criado_em >= ?").bind(eu.id, desde).first<{ n: number }>();
     const [hoje, mes] = await Promise.all([conta(inicioDoDia()), conta(inicioDoMes())]);
 
+    if (eu.souPersonal) throw new Erro(403, 'A coach é só para as alunas.');
     if (!eu.grupoId) resposta = 'A coach só conversa com quem já entrou no grupo pelo convite.';
     else if (!env.AI) resposta = 'A IA ainda não foi ligada. Assim que estiver, eu respondo aqui.';
     else if ((hoje?.n ?? 0) >= limite(env, 'LIMITE_COACH_DIA', 20)) resposta = 'Por hoje chega de conversa. Amanhã eu volto, combinado?';
@@ -497,15 +543,93 @@ const rotas: Record<string, Rota> = {
     return json({ resposta });
   },
 
+  // Personal, do lado da aluna: quem existe no grupo e se ela liberou o treino para ele.
+  'GET personal': async (env, eu) => {
+    const { results } = await env.DB.prepare(
+      `SELECT u.id, u.nome, EXISTS (SELECT 1 FROM acesso_personal a WHERE a.aluna_id = ? AND a.personal_id = u.id) AS liberado
+       FROM personais p JOIN usuarias u ON u.id = p.user_id WHERE p.grupo_id = ? ORDER BY u.nome`,
+    ).bind(eu.id, eu.grupoId).all<{ id: string; nome: string; liberado: number }>();
+    return json({ personais: results.map((p) => ({ id: p.id, nome: p.nome, liberado: !!p.liberado })) });
+  },
+
+  'PUT personal': async (env, eu, _req, [personalId]) => {
+    if (eu.souPersonal) throw new Erro(403, 'Só as alunas liberam o treino.');
+    await env.DB.prepare(
+      'INSERT OR IGNORE INTO acesso_personal (aluna_id, personal_id) SELECT ?, user_id FROM personais WHERE user_id = ? AND grupo_id = ?',
+    ).bind(eu.id, personalId, eu.grupoId).run();
+    return json({ ok: true });
+  },
+
+  'DELETE personal': async (env, eu, _req, [personalId]) => {
+    await env.DB.prepare('DELETE FROM acesso_personal WHERE aluna_id = ? AND personal_id = ?').bind(eu.id, personalId).run();
+    return json({ ok: true });
+  },
+
+  // Personal: as alunas que liberaram, o treino e o histórico delas (sem ciclo e sem Oura).
+  'GET alunas': async (env, eu) => {
+    if (!eu.souPersonal) throw new Erro(403, 'Só para o personal.');
+    const { results } = await env.DB.prepare(
+      `SELECT u.id, u.nome,
+              (SELECT max(t.iniciado_em) FROM treinos t WHERE t.user_id = u.id AND t.status = 'concluido') AS ultimo_treino,
+              (SELECT count(*) FROM treinos t WHERE t.user_id = u.id AND t.status = 'concluido' AND t.iniciado_em > ?) AS treinos_7d
+       FROM acesso_personal a JOIN usuarias u ON u.id = a.aluna_id WHERE a.personal_id = ? ORDER BY u.nome`,
+    ).bind(new Date(Date.now() - 7 * 864e5).toISOString(), eu.id).all();
+    return json({ alunas: results });
+  },
+
+  'GET aluna': async (env, eu, _req, [alunaId]) => {
+    const aluna = await alunaLiberada(env, eu, alunaId);
+    const r = await respostasDe(env, { ...eu, id: alunaId });
+    const sobre = r ? {
+      objetivos: r.objetivos, nivel: r.nivel, locais: r.locais, dias: r.dias, minutos: r.minutos,
+      dores: r.dores, doresOutro: r.doresOutro, historico: r.historico, historicoOutro: r.historicoOutro, mobilidade: r.mobilidade,
+    } : null;
+    const { results: treinos } = await env.DB.prepare(
+      `SELECT t.id, t.treino_codigo, t.treino_nome, t.local, t.status, t.iniciado_em, t.terminado_em,
+              f.sensacao, f.dores, f.comentario
+       FROM treinos t LEFT JOIN feedback_treino f ON f.treino_id = t.id
+       WHERE t.user_id = ? AND t.status <> 'abandonado' ORDER BY t.iniciado_em DESC LIMIT 20`,
+    ).bind(alunaId).all<Record<string, string | null>>();
+    const ids = treinos.map((t) => t.id as string);
+    const marcas = ids.map(() => '?').join(',') || "''";
+    const [{ results: series }, { results: feedbacks }] = await Promise.all([
+      env.DB.prepare(`SELECT treino_id, exercicio_id, serie, reps, segundos, carga_kg FROM series_feitas WHERE treino_id IN (${marcas}) ORDER BY id`).bind(...ids).all(),
+      env.DB.prepare(`SELECT treino_id, exercicio_id, feedback FROM feedback_exercicio WHERE treino_id IN (${marcas}) ORDER BY id`).bind(...ids).all(),
+    ]);
+    return json({ aluna, sobre, plano: await planoDe(env, { ...eu, id: alunaId }), treinos, series, feedbacks });
+  },
+
+  'PUT aluna': async (env, eu, req, [alunaId]) => {
+    await alunaLiberada(env, eu, alunaId);
+    const { plano } = (await req.json()) as { plano: Plano };
+    const limpo = conferirEdicao(plano);
+    limpo.ajustadoPor = eu.nome;
+    const r = await env.DB.prepare('UPDATE planos SET plano = ? WHERE user_id = ? AND ativo = 1').bind(JSON.stringify(limpo), alunaId).run();
+    if (!r.meta.changes) throw new Erro(400, 'Ela ainda não tem plano. Peça pra ela responder o questionário primeiro.');
+    return json({ plano: limpo });
+  },
+
+  'DELETE personais': async (env, eu, _req, [personalId]) => {
+    if (!eu.souDona) throw new Erro(403, 'Só a dona do grupo remove o personal.');
+    // A conta do personal só existe para este grupo: removendo, ela é apagada (acessos e liberações vão junto).
+    await env.DB.prepare('DELETE FROM usuarias WHERE id = ? AND id IN (SELECT user_id FROM personais WHERE grupo_id = ?)').bind(personalId, eu.grupoId).run();
+    return json({ ok: true });
+  },
+
   // Convites: só a dona do grupo vê, cria e apaga.
   'GET convites': async (env, eu) => {
     if (!eu.souDona) throw new Erro(403, 'Só a dona do grupo vê os convites.');
     const [{ results: convites }, { results: membros }] = await Promise.all([
       env.DB.prepare(
-        `SELECT c.codigo, c.tipo, c.para, c.expira_em, c.usado_em, u.nome AS usado_por_nome
-         FROM convites c LEFT JOIN usuarias u ON u.id = c.usado_por WHERE c.grupo_id = ? ORDER BY c.criado_em DESC LIMIT 50`,
+        `SELECT c.codigo, CASE WHEN cp.papel = 'personal' THEN 'personal' ELSE c.tipo END AS tipo, c.para, c.expira_em, c.usado_em, u.nome AS usado_por_nome
+         FROM convites c LEFT JOIN usuarias u ON u.id = c.usado_por LEFT JOIN convite_papel cp ON cp.codigo = c.codigo
+         WHERE c.grupo_id = ? ORDER BY c.criado_em DESC LIMIT 50`,
       ).bind(eu.grupoId).all(),
-      env.DB.prepare('SELECT u.id, u.nome, u.usuario FROM membros m JOIN usuarias u ON u.id = m.user_id WHERE m.grupo_id = ? ORDER BY u.nome').bind(eu.grupoId).all(),
+      env.DB.prepare(
+        `SELECT u.id, u.nome, u.usuario, 'amiga' AS papel FROM membros m JOIN usuarias u ON u.id = m.user_id WHERE m.grupo_id = ?
+         UNION ALL SELECT u.id, u.nome, u.usuario, 'personal' FROM personais p JOIN usuarias u ON u.id = p.user_id WHERE p.grupo_id = ?
+         ORDER BY 2`,
+      ).bind(eu.grupoId, eu.grupoId).all(),
     ]);
     return json({ convites, membros });
   },
@@ -514,20 +638,27 @@ const rotas: Record<string, Rota> = {
     if (!eu.souDona) throw new Erro(403, 'Só a dona do grupo cria convites.');
     const b = (await req.json()) as { para?: string; tipo?: string; paraUser?: string };
     const tipo = b.tipo === 'nova_senha' ? 'nova_senha' : 'entrar';
+    const personal = b.tipo === 'personal';
     const pendentes = await env.DB.prepare('SELECT count(*) AS n FROM convites WHERE grupo_id = ? AND usado_por IS NULL AND expira_em > ?')
       .bind(eu.grupoId, agora()).first<{ n: number }>();
     if ((pendentes?.n ?? 0) >= 20) throw new Erro(400, 'Já tem 20 convites esperando. Apague algum antes de criar outro.');
     let para = (b.para ?? '').trim().slice(0, 60);
     if (tipo === 'nova_senha') {
-      const m = await env.DB.prepare('SELECT u.nome FROM membros m JOIN usuarias u ON u.id = m.user_id WHERE m.grupo_id = ? AND u.id = ?')
-        .bind(eu.grupoId, b.paraUser ?? '').first<{ nome: string }>();
-      if (!m) throw new Erro(400, 'Escolha uma amiga do grupo.');
+      const m = await env.DB.prepare(
+        `SELECT u.nome FROM usuarias u WHERE u.id = ? AND (
+           EXISTS (SELECT 1 FROM membros m WHERE m.user_id = u.id AND m.grupo_id = ?) OR
+           EXISTS (SELECT 1 FROM personais p WHERE p.user_id = u.id AND p.grupo_id = ?))`,
+      ).bind(b.paraUser ?? '', eu.grupoId, eu.grupoId).first<{ nome: string }>();
+      if (!m) throw new Erro(400, 'Escolha alguém do grupo.');
       para = m.nome;
     }
     const codigo = codigoLegivel(8);
     const validade = tipo === 'nova_senha' ? 864e5 : 7 * 864e5;
-    await env.DB.prepare('INSERT INTO convites (codigo, grupo_id, tipo, para, para_user, expira_em) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(codigo, eu.grupoId, tipo, para, tipo === 'nova_senha' ? b.paraUser : null, new Date(Date.now() + validade).toISOString()).run();
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO convites (codigo, grupo_id, tipo, para, para_user, expira_em) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(codigo, eu.grupoId, tipo, para, tipo === 'nova_senha' ? b.paraUser : null, new Date(Date.now() + validade).toISOString()),
+      ...(personal ? [env.DB.prepare("INSERT INTO convite_papel (codigo, papel) VALUES (?, 'personal')").bind(codigo)] : []),
+    ]);
     return json({ codigo });
   },
 

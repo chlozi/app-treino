@@ -71,6 +71,8 @@ export interface Plano {
   comoMontei: string[];
   treinos: Treino[];
   geradoPor: 'ia' | 'regras';
+  /** Nome do personal que ajustou o plano por último, se algum ajustou. */
+  ajustadoPor?: string;
 }
 
 export interface CheckIn {

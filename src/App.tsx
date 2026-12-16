@@ -11,6 +11,30 @@ import Amigas from './telas/Amigas.tsx';
 import Coach from './telas/Coach.tsx';
 import MeuPlano from './telas/MeuPlano.tsx';
 import FeedbackDoApp from './telas/FeedbackDoApp.tsx';
+import Alunas from './telas/personal/Alunas.tsx';
+import Aluna from './telas/personal/Aluna.tsx';
+import Conta from './telas/personal/Conta.tsx';
+
+/** O personal tem outro app: as alunas que liberaram, o plano delas e o histórico. */
+function RotasDoPersonal() {
+  return (
+    <>
+      <main className="tela com-menu">
+        <Routes>
+          <Route path="/" element={<Alunas />} />
+          <Route path="/aluna/:id" element={<Aluna />} />
+          <Route path="/conta" element={<Conta />} />
+          <Route path="/feedback" element={<FeedbackDoApp />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+      <nav className="menu">
+        <NavLink to="/" end>Alunas</NavLink>
+        <NavLink to="/conta">Conta</NavLink>
+      </nav>
+    </>
+  );
+}
 
 function Rotas() {
   const { carregando, perfil, plano } = useApp();
@@ -26,6 +50,7 @@ function Rotas() {
     );
   }
   if (!perfil || !perfil.nome) return <Entrar />;
+  if (perfil.souPersonal) return <RotasDoPersonal />;
   if (!plano && pathname !== '/questionario') return <Navigate to="/questionario" replace />;
 
   const semMenu = ['/questionario', '/treino'].some((p) => pathname.startsWith(p)) || pathname.startsWith('/checkin');

@@ -169,3 +169,24 @@ CREATE TABLE IF NOT EXISTS oura_estados (
   user_id TEXT NOT NULL REFERENCES usuarias (id) ON DELETE CASCADE,
   criado_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+-- Personal: entra com convite próprio, não é membro do grupo (não aparece para as amigas).
+CREATE TABLE IF NOT EXISTS personais (
+  user_id TEXT PRIMARY KEY REFERENCES usuarias (id) ON DELETE CASCADE,
+  grupo_id TEXT NOT NULL REFERENCES grupos (id) ON DELETE CASCADE,
+  entrou_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- Convites que criam conta de personal (o resto do convite fica na tabela convites).
+CREATE TABLE IF NOT EXISTS convite_papel (
+  codigo TEXT PRIMARY KEY REFERENCES convites (codigo) ON DELETE CASCADE,
+  papel TEXT NOT NULL CHECK (papel IN ('personal'))
+);
+
+-- Cada amiga escolhe se o personal vê e edita o treino dela. Ciclo e Oura nunca entram.
+CREATE TABLE IF NOT EXISTS acesso_personal (
+  aluna_id TEXT NOT NULL REFERENCES usuarias (id) ON DELETE CASCADE,
+  personal_id TEXT NOT NULL REFERENCES usuarias (id) ON DELETE CASCADE,
+  criado_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (aluna_id, personal_id)
+);

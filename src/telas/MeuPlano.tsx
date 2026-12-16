@@ -5,7 +5,7 @@ import { POR_ID } from '../dominio/biblioteca.ts';
 import AtualizarPlano from '../componentes/AtualizarPlano.tsx';
 import InstalarApp from '../componentes/InstalarApp.tsx';
 import { useApp } from '../lib/contexto.tsx';
-import { apagarMinhaConta, conectarOura, desconectarOura, estadoOura, registrarMenstruacao, sair, ultimaMenstruacao } from '../lib/dados.ts';
+import { apagarMinhaConta, liberarPersonal, listarPersonais, type Personal, conectarOura, desconectarOura, estadoOura, registrarMenstruacao, sair, ultimaMenstruacao } from '../lib/dados.ts';
 
 const FASES = { menstruacao: 'Menstruação', folicular: 'Fase folicular', ovulacao: 'Ovulação', lutea: 'Fase lútea' };
 
@@ -70,6 +70,7 @@ export default function MeuPlano() {
           )}
         </div>
       ))}
+      {plano?.ajustadoPor && <p className="nota">Este plano tem ajustes de {plano.ajustadoPor}, seu personal.</p>}
       <AtualizarPlano />
       <button className="botao secundario" onClick={() => nav('/questionario')}>Mudar minhas respostas</button>
       <p className="nota">Suas respostas antigas já vêm marcadas: é só trocar o que mudou.</p>
@@ -86,6 +87,7 @@ export default function MeuPlano() {
         <p className="nota">Seus dados de ciclo só você vê. As amigas nunca veem.</p>
       </div>
       <CartaoOura />
+      <CartaoPersonal />
 
       <h3>O app</h3>
       <InstalarApp />
@@ -150,6 +152,32 @@ function CartaoOura() {
         <button className="botao" disabled={ocupado} onClick={conectar}>Conectar o Oura</button>
       )}
       <p className="nota">O app só lê a pontuação de prontidão. As amigas nunca veem.</p>
+    </div>
+  );
+}
+
+function CartaoPersonal() {
+  const [personais, setPersonais] = useState<Personal[]>([]);
+  useEffect(() => {
+    listarPersonais().then(setPersonais).catch(() => {});
+  }, []);
+  if (!personais.length) return null;
+
+  async function trocar(p: Personal) {
+    await liberarPersonal(p.id, !p.liberado);
+    setPersonais((l) => l.map((x) => (x.id === p.id ? { ...x, liberado: !x.liberado } : x)));
+  }
+
+  return (
+    <div className="cartao">
+      <p><b>Personal</b></p>
+      {personais.map((p) => (
+        <div key={p.id} className="convite">
+          <span><b>{p.nome}</b><small>{p.liberado ? 'vê e ajusta seu treino' : 'não vê seu treino'}</small></span>
+          <button className={p.liberado ? 'chip marcado' : 'chip'} onClick={() => trocar(p)}>{p.liberado ? 'Liberado' : 'Liberar'}</button>
+        </div>
+      ))}
+      <p className="nota">Liberando, o personal vê seu plano, seus treinos e feedbacks, e pode ajustar o plano. Ciclo e Oura ele nunca vê. Dá pra tirar quando quiser.</p>
     </div>
   );
 }

@@ -15,6 +15,8 @@ export interface Perfil {
   grupoNome: string | null;
   /** Quem criou o grupo: só ela gera convites. */
   souDona: boolean;
+  /** Conta de personal: vê só o treino de quem liberou. */
+  souPersonal?: boolean;
 }
 
 export interface Sessao {
@@ -50,7 +52,7 @@ export interface MensagemCoach {
 
 export interface Convite {
   codigo: string;
-  tipo: 'entrar' | 'nova_senha';
+  tipo: 'entrar' | 'nova_senha' | 'personal';
   para: string;
   expiraEm: string;
   usadoEm: string | null;
@@ -61,6 +63,7 @@ export interface Membro {
   id: string;
   nome: string;
   usuario: string;
+  papel?: 'amiga' | 'personal';
 }
 
 // ---------------------------------------------------------------------------
@@ -425,4 +428,81 @@ export async function perguntarCoach(mensagem: string): Promise<string> {
   } catch (e) {
     return (e as Error).message;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Personal
+
+export interface Personal {
+  id: string;
+  nome: string;
+  liberado: boolean;
+}
+
+/** Do lado da aluna: os personais do grupo e se ela liberou o treino. */
+export async function listarPersonais(): Promise<Personal[]> {
+  if (modoDemo) return [];
+  return (await api<{ personais: Personal[] }>('GET', 'personal')).personais;
+}
+
+export async function liberarPersonal(personalId: string, liberar: boolean) {
+  await api(liberar ? 'PUT' : 'DELETE', `personal/${encodeURIComponent(personalId)}`);
+}
+
+export async function removerPersonal(personalId: string) {
+  await api('DELETE', `personais/${encodeURIComponent(personalId)}`);
+}
+
+export interface AlunaResumo {
+  id: string;
+  nome: string;
+  ultimo_treino: string | null;
+  treinos_7d: number;
+}
+
+export async function listarAlunas(): Promise<AlunaResumo[]> {
+  return (await api<{ alunas: AlunaResumo[] }>('GET', 'alunas')).alunas;
+}
+
+export interface SobreAluna {
+  objetivos: string[];
+  nivel: string;
+  locais: string[];
+  dias: number;
+  minutos: number;
+  dores: string[];
+  doresOutro: string;
+  historico: string[];
+  historicoOutro: string;
+  mobilidade: string[];
+}
+
+export interface TreinoDaAluna {
+  id: string;
+  treino_codigo: string;
+  treino_nome: string;
+  local: string;
+  status: string;
+  iniciado_em: string;
+  terminado_em: string | null;
+  sensacao: 'leve' | 'no_ponto' | 'pesado' | null;
+  dores: string | null;
+  comentario: string | null;
+}
+
+export interface DadosAluna {
+  aluna: { id: string; nome: string };
+  sobre: SobreAluna | null;
+  plano: Plano | null;
+  treinos: TreinoDaAluna[];
+  series: { treino_id: string; exercicio_id: string; serie: number; reps: number | null; segundos: number | null; carga_kg: number | null }[];
+  feedbacks: { treino_id: string; exercicio_id: string; feedback: Feedback }[];
+}
+
+export async function dadosDaAluna(alunaId: string): Promise<DadosAluna> {
+  return api('GET', `aluna/${encodeURIComponent(alunaId)}`);
+}
+
+export async function salvarPlanoDaAluna(alunaId: string, plano: Plano): Promise<Plano> {
+  return (await api<{ plano: Plano }>('PUT', `aluna/${encodeURIComponent(alunaId)}`, { plano })).plano;
 }

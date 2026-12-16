@@ -98,7 +98,7 @@ export default function Entrar() {
               <input value={nomeGrupo} onChange={(e) => setNomeGrupo(e.target.value)} placeholder="Ex.: Amigas do treino" />
             </>
           )}
-          <label>Como as amigas te chamam?</label>
+          <label>Seu nome (como o grupo te chama)</label>
           <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Seu nome" />
           {campoUsuario}
           <label>Crie uma senha</label>

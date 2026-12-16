@@ -4,12 +4,20 @@ import { gerarPlano } from '../lib/dados.ts';
 
 /** Refaz o plano com as respostas que já estão salvas, sem repetir o questionário. As cargas são mantidas. */
 export default function AtualizarPlano({ discreto = false }: { discreto?: boolean }) {
-  const { respostas, setPlano, recarregar } = useApp();
+  const { respostas, plano, setPlano, recarregar } = useApp();
   const [ocupado, setOcupado] = useState(false);
   const [msg, setMsg] = useState('');
+  const [confirmar, setConfirmar] = useState(false);
   if (!respostas) return null;
 
   async function atualizar() {
+    // Plano ajustado pelo personal: confirma antes de trocar por um novo.
+    if (plano?.ajustadoPor && !confirmar) {
+      setConfirmar(true);
+      setMsg(`Seu plano tem ajustes de ${plano.ajustadoPor}. Atualizar troca por um plano novo. Toca de novo pra confirmar.`);
+      return;
+    }
+    setConfirmar(false);
     setOcupado(true);
     setMsg('');
     try {
