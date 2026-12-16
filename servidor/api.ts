@@ -299,6 +299,14 @@ async function alunaLiberada(env: Env, eu: Eu, alunaId: string) {
   return a;
 }
 
+/** Plano sem os textos da IA, que partem do questionário inteiro e podem citar ciclo ou a história dela. */
+function paraPersonal(plano: Plano): Plano {
+  return {
+    ...plano, entendimento: [], comoMontei: [],
+    treinos: plano.treinos.map((t) => ({ ...t, itens: t.itens.map((i) => ({ ...i, porQue: '' })) })),
+  };
+}
+
 const entre = (v: unknown, min: number, max: number, padrao: number) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : padrao;
@@ -598,11 +606,7 @@ const rotas: Record<string, Rota> = {
     ]);
     // Os textos que a IA escreveu (entendimento, comoMontei, porQue) partem do questionário inteiro e podem citar ciclo ou a história dela: não vão pro personal.
     const plano = await planoDe(env, { ...eu, id: alunaId });
-    const planoParaPersonal = plano && {
-      ...plano, entendimento: [], comoMontei: [],
-      treinos: plano.treinos.map((t) => ({ ...t, itens: t.itens.map((i) => ({ ...i, porQue: '' })) })),
-    };
-    return json({ aluna, sobre, plano: planoParaPersonal, treinos, series, feedbacks });
+    return json({ aluna, sobre, plano: plano && paraPersonal(plano), treinos, series, feedbacks });
   },
 
   'PUT aluna': async (env, eu, req, [alunaId]) => {
@@ -621,7 +625,7 @@ const rotas: Record<string, Rota> = {
     }
     const r = await env.DB.prepare('UPDATE planos SET plano = ? WHERE user_id = ? AND ativo = 1').bind(JSON.stringify(limpo), alunaId).run();
     if (!r.meta.changes) throw new Erro(400, 'Ela ainda não tem plano. Peça pra ela responder o questionário primeiro.');
-    return json({ plano: limpo });
+    return json({ plano: paraPersonal(limpo) });
   },
 
   'DELETE personais': async (env, eu, _req, [personalId]) => {
