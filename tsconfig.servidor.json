@@ -15,5 +15,5 @@
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true
   },
-  "include": ["servidor", "functions", "src/dominio"]
+  "include": ["servidor", "functions", "src/dominio", "src/test/ia.test.ts"]
 }

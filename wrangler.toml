@@ -1,0 +1,14 @@
+# Configuração do Cloudflare Pages. Publicar: `npm run build && npx wrangler pages deploy dist --project-name app-treino --branch main`
+name = "app-treino"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-12-01"
+
+# Banco de dados (o id não é segredo).
+[[d1_databases]]
+binding = "DB"
+database_name = "treino"
+database_id = "2c915727-85d1-4319-8f5b-3d45c68878b0"
+
+# IA do próprio Cloudflare (Workers AI), cota grátis diária.
+[ai]
+binding = "AI"

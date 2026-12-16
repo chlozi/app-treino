@@ -2,7 +2,7 @@
 
 App de treino no celular para um grupo de amigas: cada uma tem um plano montado por IA a partir de um questionário, faz o treino com cronômetro e séries numa lista, e o grupo vê quem está treinando agora.
 
-Roda inteiro no Cloudflare, no plano grátis (Pages + Functions + banco D1). O único custo é a IA (Claude).
+Roda inteiro no Cloudflare, no plano grátis: Pages + Functions + banco D1 + IA do Workers AI (modelo Llama 3.3 70B, dentro da cota grátis de 10 mil neurons por dia). Não precisa de chave de IA nem de cartão.
 
 ## O que já tem
 
@@ -26,7 +26,7 @@ Para o custo não fugir do controle, cada pessoa pode, por padrão:
 | Gerar plano com IA | 3 | 10 |
 | Mensagens para a coach | 20 | 100 |
 
-Passou do limite, o plano sai pelas regras do app e a coach avisa que volta depois. Dá pra mudar com as variáveis `LIMITE_PLANOS_DIA`, `LIMITE_PLANOS_MES`, `LIMITE_COACH_DIA` e `LIMITE_COACH_MES` no Cloudflare. Além disso, defina um **limite de gasto mensal** no console da Anthropic: é a trava final.
+Passou do limite, o plano sai pelas regras do app e a coach avisa que volta depois. Dá pra mudar com as variáveis `LIMITE_PLANOS_DIA`, `LIMITE_PLANOS_MES`, `LIMITE_COACH_DIA` e `LIMITE_COACH_MES` no Cloudflare. Um plano gasta uns 800 neurons e uma mensagem da coach uns 150, então a cota grátis diária dá para uns 10 planos ou 60 mensagens por dia no grupo todo. Se a cota acabar, o plano sai pelas regras e a coach pede pra tentar no dia seguinte (no plano grátis do Workers não há cobrança extra).
 
 ## Privacidade
 
@@ -34,16 +34,16 @@ Dados de saúde (respostas, plano, séries, ciclo, conversas com a coach) só a 
 
 ## Como colocar no ar (Cloudflare, grátis)
 
-1. **Banco:** no painel do Cloudflare, **Storage & Databases > D1 > Create**, nome `treino`. Abra o banco, vá em **Console**, cole todo o arquivo [`banco/esquema.sql`](banco/esquema.sql) e rode.
-2. **App:** **Workers & Pages > Create > Pages > Connect to Git**, escolha este repositório e use:
-   - Framework preset: `None`
-   - Build command: `npm run build`
-   - Build output directory: `dist`
-3. **Ligar o banco ao app:** no projeto do Pages, **Settings > Bindings > Add > D1 database**. Variable name: `DB`, banco: `treino`. Faça um novo deploy (**Deployments > ... > Retry deployment**).
-4. **Chave da IA:** em console.anthropic.com, adicione crédito, **defina um limite de gasto mensal** e crie uma API key. No projeto do Pages, **Settings > Variables and Secrets > Add**, tipo **Secret**, nome `ANTHROPIC_API_KEY`. Faça um novo deploy.
-5. Abra o endereço `*.pages.dev`, crie o grupo (você vira a dona) e gere os convites na aba Amigas.
+Tudo está no `wrangler.toml` (banco `DB` e IA `AI`). Com o wrangler logado na conta:
 
-A chave da IA nunca vai para o código nem para o navegador.
+```bash
+npx wrangler d1 create treino                          # só na primeira vez; ponha o id no wrangler.toml
+npx wrangler d1 execute treino --remote --file banco/esquema.sql
+npx wrangler pages project create app-treino --production-branch main   # só na primeira vez
+npm run build && npx wrangler pages deploy dist --project-name app-treino --branch main
+```
+
+Depois, abra o endereço `*.pages.dev`, crie o grupo (você vira a dona) e gere os convites na aba Amigas.
 
 ## Para quem for mexer no código
 
@@ -52,11 +52,11 @@ npm install
 npm run dev          # só o app, em modo demonstração (sem API)
 npx vitest run       # testes das regras de treino e segurança
 npm run build
-npm run local        # app + API + banco D1 locais (precisa de um wrangler.toml local com o D1 "treino")
+npm run local        # app + API + banco D1 locais (a IA usa a conta do Cloudflare logada)
 ```
 
 - `src/dominio/`: regras do treino, usadas pelo app e pelo servidor (biblioteca de exercícios, regras de segurança, planejador, adaptação do dia).
-- `servidor/api.ts`: API (login, convites, dados, painel, limites). `servidor/ia.ts`: chamadas à IA (modelo `claude-opus-5-5`).
+- `servidor/api.ts`: API (login, convites, dados, painel, limites). `servidor/ia.ts`: chamadas à IA (Workers AI), sempre conferidas pelas regras de segurança.
 - `functions/api/[[rota]].ts`: liga a API ao Cloudflare Pages.
 - `src/telas/`: telas do app. `src/lib/dados.ts`: acesso à API e modo demonstração.
 - `banco/esquema.sql`: tabelas do D1.

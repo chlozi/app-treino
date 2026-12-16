@@ -8,7 +8,8 @@ import { aleatorio, codigoLegivel, hashSenha, iguais, sha256 } from './seguranca
 
 export interface Env {
   DB: D1Database;
-  ANTHROPIC_API_KEY?: string;
+  /** IA do Cloudflare (Workers AI). */
+  AI?: Ai;
   LIMITE_PLANOS_DIA?: string;
   LIMITE_PLANOS_MES?: string;
   LIMITE_COACH_DIA?: string;
@@ -234,14 +235,15 @@ async function gerarPlano(env: Env, eu: Eu, req: Request) {
   if (!eu.grupoId) {
     plano = planoPorRegras(respostas);
     aviso = 'Você ainda não está no grupo, então o plano foi montado pelas regras do app.';
-  } else if (!env.ANTHROPIC_API_KEY) {
+  } else if (!env.AI) {
     plano = planoPorRegras(respostas);
     aviso = 'A IA ainda não foi ligada, então o plano foi montado pelas regras do app.';
   } else if (!dentroDoLimite) {
     plano = planoPorRegras(respostas);
     aviso = 'Você chegou no limite de planos com IA por agora, então este foi montado pelas regras do app.';
   } else {
-    ({ plano, correcoes } = await planoComIA(env.ANTHROPIC_API_KEY, respostas));
+    ({ plano, correcoes } = await planoComIA(env.AI, respostas));
+    if (plano.geradoPor === 'regras') aviso = 'A IA não conseguiu montar agora, então o plano saiu pelas regras do app. Dá pra tentar de novo em Meu plano.';
   }
 
   await env.DB.batch([
@@ -382,13 +384,13 @@ const rotas: Record<string, Rota> = {
     const [hoje, mes] = await Promise.all([conta(inicioDoDia()), conta(inicioDoMes())]);
 
     if (!eu.grupoId) resposta = 'A coach só conversa com quem já entrou no grupo pelo convite.';
-    else if (!env.ANTHROPIC_API_KEY) resposta = 'A IA ainda não foi ligada. Assim que a chave estiver configurada, eu respondo aqui.';
+    else if (!env.AI) resposta = 'A IA ainda não foi ligada. Assim que estiver, eu respondo aqui.';
     else if ((hoje?.n ?? 0) >= limite(env, 'LIMITE_COACH_DIA', 20)) resposta = 'Por hoje chega de conversa. Amanhã eu volto, combinado?';
     else if ((mes?.n ?? 0) >= limite(env, 'LIMITE_COACH_MES', 100)) resposta = 'Você usou todas as conversas deste mês. No mês que vem eu volto!';
     else {
       const { results } = await env.DB.prepare('SELECT papel, texto FROM coach_mensagens WHERE user_id = ? ORDER BY id DESC LIMIT 12').bind(eu.id).all<{ papel: 'eu' | 'coach'; texto: string }>();
       resposta = await respostaDaCoach(
-        env.ANTHROPIC_API_KEY,
+        env.AI,
         { respostas: await respostasDe(env, eu), plano: await planoDe(env, eu), ultimaMenstruacao: await ultimaMenstruacao(env, eu) },
         results.reverse(),
         pergunta,

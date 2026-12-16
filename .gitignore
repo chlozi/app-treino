@@ -31,4 +31,3 @@ dist-ssr
 # Cloudflare local
 .dev.vars
 .wrangler
-wrangler.toml

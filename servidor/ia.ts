@@ -1,35 +1,19 @@
-// Chamadas à IA (Claude). A chave fica só no servidor, como segredo do Cloudflare.
-import Anthropic from '@anthropic-ai/sdk';
+// Chamadas à IA do próprio Cloudflare (Workers AI), dentro da cota grátis diária.
+// Não precisa de chave: o app usa o binding "AI" do projeto.
 import { BIBLIOTECA } from '../src/dominio/biblioteca.ts';
 import { planoPorRegras, nomeDoExercicio } from '../src/dominio/planejador.ts';
 import { conferirPlano, cuidadosDe, permitido } from '../src/dominio/regras.ts';
 import type { Plano, Respostas } from '../src/dominio/types.ts';
 
-export const MODELO = 'claude-opus-5-5';
+/** Modelo com suporte a JSON estruturado no Workers AI. */
+export const MODELO = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 
-function cliente(chave: string) {
-  return new Anthropic({ apiKey: chave });
-}
+type Mensagem = { role: 'system' | 'user' | 'assistant'; content: string };
 
-/** Texto da resposta, ou null se a IA recusou ou cortou. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function textoDa(resp: any): string | null {
-  if (resp.stop_reason === 'refusal' || resp.stop_reason === 'max_tokens') return null;
+async function rodar(ai: Ai, mensagens: Mensagem[], extra: Record<string, unknown> = {}): Promise<unknown> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const partes = (resp.content ?? []).filter((b: any) => b.type === 'text').map((b: any) => b.text as string);
-  return partes.length ? partes.join('') : null;
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function chamar(chave: string, corpo: Record<string, unknown>): Promise<any> {
-  // Se o filtro de segurança recusar por engano, a própria API tenta de novo num modelo reserva.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return (cliente(chave).beta.messages.create as any)({
-    model: MODELO,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    ...corpo,
-  });
+  const r = (await (ai.run as any)(MODELO, { messages: mensagens, ...extra })) as { response?: unknown };
+  return r?.response ?? null;
 }
 
 function esquema(ids: string[]) {
@@ -71,30 +55,48 @@ Nunca use um exercício marcado como proibido para ela. Na dúvida, escolha a op
 Você não é médica: não faça diagnóstico.`;
 
 /** Plano pela IA, conferido pelas regras de segurança. Se algo falhar, plano pelas regras. */
-export async function planoComIA(chave: string, r: Respostas): Promise<{ plano: Plano; correcoes: string[] }> {
+export async function planoComIA(ai: Ai, r: Respostas): Promise<{ plano: Plano; correcoes: string[] }> {
   try {
     const cuidados = cuidadosDe(r);
     const biblioteca = BIBLIOTECA.map((e) => ({
       id: e.id, nome: e.nome, bloco: e.bloco, tipo: e.tipo, locais: e.locais, padrao: e.padrao,
       proibidoParaEla: !permitido(e, cuidados),
     }));
-    const resp = await chamar(chave, {
-      max_tokens: 16000,
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: esquema(BIBLIOTECA.map((e) => e.id)) } },
-      system: SISTEMA_PLANO,
-      messages: [{
+    const resposta = await rodar(ai, [
+      { role: 'system', content: SISTEMA_PLANO },
+      {
         role: 'user',
-        content: `Respostas do questionário:\n${JSON.stringify(r, null, 2)}\n\n` +
+        content: `Respostas do questionário:\n${JSON.stringify(r)}\n\n` +
           `Cuidados detectados: ${cuidados.join(', ') || 'nenhum'}\n\n` +
-          `Biblioteca de exercícios:\n${JSON.stringify(biblioteca)}\n\n` +
-          `Monte ${r.dias} treinos (códigos A, B, C...) de cerca de ${r.minutos} minutos.`,
-      }],
-    });
-    const texto = textoDa(resp);
-    if (texto) {
-      const bruto = JSON.parse(texto) as Omit<Plano, 'geradoPor'>;
-      const conferido = conferirPlano({ ...bruto, geradoPor: 'ia' }, r);
-      if (conferido.plano.treinos.length) return conferido;
+          `Biblioteca de exercícios (use só estes ids):\n${JSON.stringify(biblioteca)}\n\n` +
+          `Monte ${r.dias} treinos (códigos A, B, C...) de cerca de ${r.minutos} minutos, cada um com 8 a 11 exercícios. Responda só com o JSON.`,
+      },
+    ], { response_format: { type: 'json_schema', json_schema: esquema(BIBLIOTECA.map((e) => e.id)) }, max_tokens: 4096, temperature: 0.4 });
+    const bruto = (typeof resposta === 'string' ? JSON.parse(resposta) : resposta) as Omit<Plano, 'geradoPor'> | null;
+    if (bruto?.treinos?.length) {
+      const conferido = conferirPlano({
+        entendimento: Array.isArray(bruto.entendimento) ? bruto.entendimento.map(String).slice(0, 6) : [],
+        comoMontei: Array.isArray(bruto.comoMontei) ? bruto.comoMontei.map(String).slice(0, 6) : [],
+        // Normaliza o que veio da IA: um modelo menor às vezes erra tipos ou campos.
+        treinos: bruto.treinos.slice(0, r.dias).map((t, i) => ({
+          codigo: 'ABCDE'[i],
+          nome: String(t?.nome ?? '').slice(0, 40) || `Treino ${'ABCDE'[i]}`,
+          itens: (Array.isArray(t?.itens) ? t.itens : []).slice(0, 14).map((it) => ({
+            exercicioId: String(it?.exercicioId ?? ''),
+            series: Number(it?.series),
+            alvo: Number(it?.alvo),
+            descansoSeg: Number(it?.descansoSeg),
+            cargaKg: Number(it?.cargaKg) || 0,
+            porQue: String(it?.porQue ?? '').slice(0, 200),
+          })),
+        })),
+        geradoPor: 'ia',
+      }, r);
+      const regras = planoPorRegras(r);
+      if (!conferido.plano.entendimento.length) conferido.plano.entendimento = regras.entendimento;
+      if (!conferido.plano.comoMontei.length) conferido.plano.comoMontei = regras.comoMontei;
+      // Só aceita se veio a rotina completa e cada treino ficou com exercícios suficientes.
+      if (conferido.plano.treinos.length === r.dias && conferido.plano.treinos.every((t) => t.itens.length >= 5)) return conferido;
     }
   } catch (e) {
     console.error('IA falhou, usando regras', e);
@@ -103,7 +105,7 @@ export async function planoComIA(chave: string, r: Respostas): Promise<{ plano: 
 }
 
 export async function respostaDaCoach(
-  chave: string,
+  ai: Ai,
   contexto: { respostas: Respostas | null; plano: Plano | null; ultimaMenstruacao: string | null },
   historico: { papel: 'eu' | 'coach'; texto: string }[],
   mensagem: string,
@@ -115,12 +117,13 @@ Perfil dela: ${JSON.stringify(contexto.respostas ?? {})}
 Plano atual:\n${resumo ?? 'ainda sem plano'}
 Última menstruação registrada: ${contexto.ultimaMenstruacao ?? 'não registrada'}
 Hoje: ${new Date().toISOString().slice(0, 10)}`;
-  const mensagens = historico.map((m) => ({ role: m.papel === 'eu' ? 'user' : 'assistant', content: m.texto }));
+  const mensagens: Mensagem[] = historico.map((m) => ({ role: m.papel === 'eu' ? 'user' as const : 'assistant' as const, content: m.texto }));
   while (mensagens.length && mensagens[0].role !== 'user') mensagens.shift();
+  mensagens.unshift({ role: 'system', content: sistema });
   mensagens.push({ role: 'user', content: mensagem });
   try {
-    const resp = await chamar(chave, { max_tokens: 4000, output_config: { effort: 'low' }, system: sistema, messages: mensagens });
-    return textoDa(resp) ?? 'Não consegui pensar agora. Tenta de novo daqui a pouco?';
+    const resposta = await rodar(ai, mensagens, { max_tokens: 600, temperature: 0.6 });
+    return typeof resposta === 'string' && resposta.trim() ? resposta.trim() : 'Não consegui pensar agora. Tenta de novo daqui a pouco?';
   } catch (e) {
     console.error('coach falhou', e);
     return 'Não consegui pensar agora. Tenta de novo daqui a pouco?';
