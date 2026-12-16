@@ -103,7 +103,7 @@ describe('fechamento do treino', () => {
     const comCarga = a.itens.find((i) => i.cargaKg > 0)!;
     const feitos = a.itens.map((i) => ({ exercicioId: i.exercicioId, cargaKg: i.cargaKg, feedback: null }));
     const leve = ajustarDepoisDoTreino(plano, 'A', feitos, { sensacao: 'leve', dores: [], comentario: '' }, base);
-    expect(leve.plano.treinos[0].itens.find((i) => i.exercicioId === comCarga.exercicioId)!.cargaKg).toBe(comCarga.cargaKg + 2.5);
+    expect(leve.plano.treinos[0].itens.find((i) => i.exercicioId === comCarga.exercicioId)!.cargaKg).toBe(comCarga.cargaKg + (comCarga.cargaKg < 10 ? 1 : 2.5));
     expect(leve.respostas).toBe(base);
 
     const dor = ajustarDepoisDoTreino(plano, 'A', feitos, { sensacao: 'no_ponto', dores: ['Joelho'], comentario: 'doeu no agachamento' }, base);
@@ -111,6 +111,10 @@ describe('fechamento do treino', () => {
     const ids = dor.plano.treinos.flatMap((t) => t.itens.map((i) => i.exercicioId));
     expect(ids).not.toContain('agachamento-livre');
     expect(dor.notas.join(' ')).toContain('joelho');
+
+    const leveComDor = ajustarDepoisDoTreino(plano, 'A', feitos, { sensacao: 'leve', dores: ['Ombro'], comentario: '' }, { ...base, dores: ['Ombro'] });
+    expect(leveComDor.plano.treinos[0].itens.find((i) => i.exercicioId === comCarga.exercicioId)!.cargaKg).toBe(comCarga.cargaKg);
+    expect(leveComDor.notas.join(' ')).toContain('não aumentei');
 
     const ok = ajustarDepoisDoTreino(plano, 'A', feitos, { sensacao: 'no_ponto', dores: [], comentario: '' }, base);
     expect(ok.notas[0]).toContain('Tudo no ponto');

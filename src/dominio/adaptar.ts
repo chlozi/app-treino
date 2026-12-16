@@ -86,7 +86,9 @@ export function aplicarFeedback(it: ItemTreino, fb: Feedback, r: Respostas): { i
   const e = POR_ID[it.exercicioId];
   const nome = e?.nome ?? it.exercicioId;
   if (fb === 'facil') {
-    if (it.cargaKg > 0) return { item: { ...it, cargaKg: arred(it.cargaKg + 2.5) }, nota: `${nome}: +2,5 kg no próximo treino.` };
+    // Cargas leves (halteres pequenos) sobem 1 kg; as maiores, 2,5 kg.
+    const passo = it.cargaKg < 10 ? 1 : 2.5;
+    if (it.cargaKg > 0) return { item: { ...it, cargaKg: arred(it.cargaKg + passo) }, nota: `${nome}: +${String(passo).replace('.', ',')} kg no próximo treino.` };
     return { item: { ...it, alvo: it.alvo + 2 }, nota: `${nome}: +2 repetições no próximo treino.` };
   }
   if (fb === 'dificil') return { item: { ...it, alvo: Math.max(3, it.alvo - 2) }, nota: `${nome}: mesma carga, 2 repetições a menos até a técnica firmar.` };
@@ -138,6 +140,7 @@ export function ajustarDepoisDoTreino(
     ? { ...r, dores: [...r.dores.filter((d) => d !== 'Nenhum lugar'), ...doresNovas] }
     : r;
 
+  const doeuHoje = fim.dores.some(Boolean);
   let novo: Plano = structuredClone(plano);
   const treino = novo.treinos.find((t) => t.codigo === codigo);
   if (treino) {
@@ -146,7 +149,9 @@ export function ajustarDepoisDoTreino(
       if (pos < 0) continue;
       let item = { ...treino.itens[pos], cargaKg: f.cargaKg };
       const ehForca = POR_ID[f.exercicioId]?.bloco === 'Força';
-      const fb: Feedback | null = f.feedback ?? (ehForca && fim.sensacao === 'leve' ? 'facil' : ehForca && fim.sensacao === 'pesado' ? 'dificil' : null);
+      let fb: Feedback | null = f.feedback ?? (ehForca && fim.sensacao === 'leve' ? 'facil' : ehForca && fim.sensacao === 'pesado' ? 'dificil' : null);
+      // Treino com dor não sobe carga de nada, mesmo que tenha parecido leve.
+      if (fb === 'facil' && doeuHoje) fb = null;
       if (fb && fb !== 'no_ponto') {
         const r2 = aplicarFeedback(item, fb, respostas);
         item = r2.item;
@@ -166,6 +171,9 @@ export function ajustarDepoisDoTreino(
   const doresRepetidas = fim.dores.filter((d) => d && r.dores.includes(d));
   if (doresRepetidas.length) {
     notas.push(`Dor de novo em ${doresRepetidas.join(', ').toLowerCase()}: anotei pra coach acompanhar. Se continuar, procure um fisioterapeuta.`);
+  }
+  if (doeuHoje && (fim.sensacao === 'leve' || feitos.some((f) => f.feedback === 'facil'))) {
+    notas.push('Como doeu hoje, não aumentei nenhuma carga. Quando o treino vier sem dor, a progressão volta.');
   }
   if (!notas.length) notas.push('Tudo no ponto: o próximo treino segue igual, com a progressão normal do plano.');
   return { plano: novo, respostas, notas };
