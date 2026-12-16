@@ -1,6 +1,6 @@
 // Chamadas à IA do próprio Cloudflare (Workers AI), dentro da cota grátis diária.
 // Não precisa de chave: o app usa o binding "AI" do projeto.
-import { BIBLIOTECA } from '../src/dominio/biblioteca.ts';
+import { BIBLIOTECA, POR_ID } from '../src/dominio/biblioteca.ts';
 import { planoPorRegras, nomeDoExercicio } from '../src/dominio/planejador.ts';
 import { conferirPlano, cuidadosDe, permitido } from '../src/dominio/regras.ts';
 import type { Plano, Respostas } from '../src/dominio/types.ts';
@@ -16,87 +16,141 @@ async function rodar(ai: Ai, mensagens: Mensagem[], extra: Record<string, unknow
   return r?.response ?? null;
 }
 
+// A estrutura do plano (divisão, volume, cargas, equilíbrio entre grupos) vem das regras do app,
+// que são previsíveis e seguras. A IA personaliza: troca até 6 exercícios por opções da biblioteca
+// que façam mais sentido para a história dela e escreve as explicações. Tudo é conferido de novo.
 function esquema(ids: string[]) {
-  const item = {
-    type: 'object', additionalProperties: false,
-    required: ['exercicioId', 'series', 'alvo', 'descansoSeg', 'cargaKg', 'porQue'],
-    properties: {
-      exercicioId: { type: 'string', enum: ids },
-      series: { type: 'integer' }, alvo: { type: 'integer' }, descansoSeg: { type: 'integer' },
-      cargaKg: { type: 'number' }, porQue: { type: 'string' },
-    },
-  };
   return {
-    type: 'object', additionalProperties: false, required: ['entendimento', 'comoMontei', 'treinos'],
+    type: 'object',
+    required: ['entendimento', 'comoMontei', 'trocas', 'porQue'],
     properties: {
       entendimento: { type: 'array', items: { type: 'string' } },
       comoMontei: { type: 'array', items: { type: 'string' } },
-      treinos: {
+      trocas: {
         type: 'array',
         items: {
-          type: 'object', additionalProperties: false, required: ['codigo', 'nome', 'itens'],
-          properties: { codigo: { type: 'string' }, nome: { type: 'string' }, itens: { type: 'array', items: item } },
+          type: 'object',
+          required: ['treino', 'sai', 'entra', 'motivo'],
+          properties: {
+            treino: { type: 'string' },
+            sai: { type: 'string', enum: ids },
+            entra: { type: 'string', enum: ids },
+            motivo: { type: 'string' },
+          },
+        },
+      },
+      porQue: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['exercicioId', 'texto'],
+          properties: { exercicioId: { type: 'string', enum: ids }, texto: { type: 'string' } },
         },
       },
     },
   };
 }
 
-const SISTEMA_PLANO = `Você é uma treinadora experiente que monta treinos de musculação para mulheres.
-Escreva em português do Brasil, num tom próximo e claro, sem jargão.
-Monte o plano só com exercícios da biblioteca enviada (use o id exato). Cada treino segue a ordem:
-Aquecimento, Mobilidade e ativação, Força, Core, Desaquecimento.
-Respeite o tempo por treino, o nível, os locais onde ela treina e tudo o que ela contou sobre o corpo.
-Nunca use um exercício marcado como proibido para ela. Na dúvida, escolha a opção mais segura.
-"entendimento": 3 a 5 frases curtas sobre o que você entendeu dela.
-"comoMontei": 3 a 5 frases curtas explicando as escolhas.
-"porQue": uma frase curta por exercício, dizendo por que ele está ali para ela.
-"alvo" é repetições (exercícios de reps) ou segundos (exercícios de tempo). "cargaKg" 0 = peso do corpo.
-Você não é médica: não faça diagnóstico.`;
+const SISTEMA_PLANO = `Você é uma treinadora experiente de musculação para mulheres.
+Você recebe o questionário de uma aluna e um RASCUNHO de plano já montado por regras (divisão, séries, cargas e equilíbrio entre grupos musculares estão certos).
+Sua tarefa é personalizar, sem desmontar o rascunho:
+1. "entendimento": 3 a 5 frases curtas, em segunda pessoa ("você"), sobre o que você entendeu da história e do corpo dela.
+2. "comoMontei": 3 a 5 frases curtas explicando as escolhas do plano para ela.
+3. "trocas": no máximo 6 trocas de um exercício do rascunho ("sai") por outro da biblioteca ("entra") quando isso combinar mais com a história dela (gostos, esportes, lesões). Troque só dentro do mesmo bloco e do mesmo grupo muscular, e só por exercícios com proibidoParaEla=false que dê para fazer nos locais dela. Se o rascunho já está bom, mande poucas ou nenhuma troca.
+4. "porQue": uma frase curta para cada exercício de força e core do plano final, dizendo por que ele está ali para ela.
+Escreva em português do Brasil, frases completas, tom próximo e claro, sem jargão. Use só ids da biblioteca. Você não é médica: não faça diagnóstico.`;
 
-/** Plano pela IA, conferido pelas regras de segurança. Se algo falhar, plano pelas regras. */
+interface RespostaIA {
+  entendimento?: unknown;
+  comoMontei?: unknown;
+  trocas?: { treino?: unknown; sai?: unknown; entra?: unknown; motivo?: unknown }[];
+  porQue?: { exercicioId?: unknown; texto?: unknown }[];
+}
+
+function frases(v: unknown): string[] {
+  return (Array.isArray(v) ? v : [])
+    .map((x) => String(x ?? '').trim().replace(/^[,;.\s-]+/, ''))
+    .filter((x) => x.length > 8)
+    .map((x) => x[0].toUpperCase() + x.slice(1))
+    .slice(0, 5);
+}
+
+/** Aplica a personalização da IA sobre o plano das regras. Exportado para testes. */
+export function aplicarPersonalizacao(r: Respostas, bruto: RespostaIA): { plano: Plano; correcoes: string[] } | null {
+  const base = planoPorRegras(r);
+  const cuidados = cuidadosDe(r);
+  const notas: string[] = [];
+  let trocasFeitas = 0;
+
+  for (const t of (Array.isArray(bruto.trocas) ? bruto.trocas : []).slice(0, 6)) {
+    const sai = POR_ID[String(t?.sai ?? '')];
+    const entra = POR_ID[String(t?.entra ?? '')];
+    if (!sai || !entra || sai.id === entra.id) continue;
+    if (sai.bloco !== entra.bloco || !permitido(entra, cuidados) || !entra.locais.some((l) => r.locais.includes(l))) continue;
+    const treinos = base.treinos.filter((x) => x.codigo === String(t?.treino ?? '').trim().toUpperCase() || !t?.treino);
+    for (const treino of treinos.length ? treinos : base.treinos) {
+      const pos = treino.itens.findIndex((i) => i.exercicioId === sai.id);
+      if (pos < 0 || treino.itens.some((i) => i.exercicioId === entra.id)) continue;
+      const it = treino.itens[pos];
+      const alvo = entra.tipo === sai.tipo ? it.alvo : entra.tipo === 'tempo' ? 40 : 12;
+      treino.itens[pos] = { ...it, exercicioId: entra.id, alvo, cargaKg: entra.cargaInicial };
+      trocasFeitas++;
+      const motivo = String(t?.motivo ?? '').trim();
+      notas.push(`Treino ${treino.codigo}: ${sai.nome} → ${entra.nome}${motivo ? ` (${motivo})` : ''}.`);
+      break;
+    }
+  }
+
+  const porQue = new Map<string, string>();
+  for (const p of Array.isArray(bruto.porQue) ? bruto.porQue : []) {
+    const texto = String(p?.texto ?? '').trim().replace(/^[,;.\s-]+/, '');
+    if (POR_ID[String(p?.exercicioId ?? '')] && texto.length > 8) porQue.set(String(p.exercicioId), texto.slice(0, 200));
+  }
+  for (const t of base.treinos) for (const it of t.itens) {
+    const novo = porQue.get(it.exercicioId);
+    if (novo) it.porQue = novo[0].toUpperCase() + novo.slice(1);
+  }
+
+  const entendimento = frases(bruto.entendimento);
+  const comoMontei = frases(bruto.comoMontei);
+  // Sem texto da IA, não há personalização de verdade: melhor ficar com as regras.
+  if (!entendimento.length && !trocasFeitas && !porQue.size) return null;
+
+  const conferido = conferirPlano({
+    ...base,
+    entendimento: entendimento.length ? entendimento : base.entendimento,
+    comoMontei: comoMontei.length ? comoMontei : base.comoMontei,
+    geradoPor: 'ia',
+  }, r);
+  return { plano: conferido.plano, correcoes: [...notas, ...conferido.correcoes] };
+}
+
+/** Plano personalizado pela IA e conferido pelas regras de segurança. Se algo falhar, plano pelas regras. */
 export async function planoComIA(ai: Ai, r: Respostas): Promise<{ plano: Plano; correcoes: string[] }> {
   try {
     const cuidados = cuidadosDe(r);
-    const biblioteca = BIBLIOTECA.map((e) => ({
-      id: e.id, nome: e.nome, bloco: e.bloco, tipo: e.tipo, locais: e.locais, padrao: e.padrao,
-      proibidoParaEla: !permitido(e, cuidados),
+    const rascunho = planoPorRegras(r);
+    const biblioteca = BIBLIOTECA
+      .filter((e) => e.locais.some((l) => r.locais.includes(l)))
+      .map((e) => ({ id: e.id, nome: e.nome, bloco: e.bloco, padrao: e.padrao, proibidoParaEla: !permitido(e, cuidados) }));
+    const resumo = rascunho.treinos.map((t) => ({
+      treino: t.codigo, nome: t.nome,
+      exercicios: t.itens.map((i) => ({ id: i.exercicioId, nome: POR_ID[i.exercicioId]?.nome, bloco: POR_ID[i.exercicioId]?.bloco, series: i.series, alvo: i.alvo })),
     }));
     const resposta = await rodar(ai, [
       { role: 'system', content: SISTEMA_PLANO },
       {
         role: 'user',
-        content: `Respostas do questionário:\n${JSON.stringify(r)}\n\n` +
-          `Cuidados detectados: ${cuidados.join(', ') || 'nenhum'}\n\n` +
-          `Biblioteca de exercícios (use só estes ids):\n${JSON.stringify(biblioteca)}\n\n` +
-          `Monte ${r.dias} treinos (códigos A, B, C...) de cerca de ${r.minutos} minutos, cada um com 8 a 11 exercícios. Responda só com o JSON.`,
+        content: `Questionário da aluna:\n${JSON.stringify(r)}\n\n` +
+          `Cuidados detectados pelas regras: ${cuidados.join(', ') || 'nenhum'}\n\n` +
+          `Rascunho do plano:\n${JSON.stringify(resumo)}\n\n` +
+          `Biblioteca (ids permitidos):\n${JSON.stringify(biblioteca)}\n\nResponda só com o JSON.`,
       },
-    ], { response_format: { type: 'json_schema', json_schema: esquema(BIBLIOTECA.map((e) => e.id)) }, max_tokens: 4096, temperature: 0.4 });
-    const bruto = (typeof resposta === 'string' ? JSON.parse(resposta) : resposta) as Omit<Plano, 'geradoPor'> | null;
-    if (bruto?.treinos?.length) {
-      const conferido = conferirPlano({
-        entendimento: Array.isArray(bruto.entendimento) ? bruto.entendimento.map(String).slice(0, 6) : [],
-        comoMontei: Array.isArray(bruto.comoMontei) ? bruto.comoMontei.map(String).slice(0, 6) : [],
-        // Normaliza o que veio da IA: um modelo menor às vezes erra tipos ou campos.
-        treinos: bruto.treinos.slice(0, r.dias).map((t, i) => ({
-          codigo: 'ABCDE'[i],
-          nome: String(t?.nome ?? '').slice(0, 40) || `Treino ${'ABCDE'[i]}`,
-          itens: (Array.isArray(t?.itens) ? t.itens : []).slice(0, 14).map((it) => ({
-            exercicioId: String(it?.exercicioId ?? ''),
-            series: Number(it?.series),
-            alvo: Number(it?.alvo),
-            descansoSeg: Number(it?.descansoSeg),
-            cargaKg: Number(it?.cargaKg) || 0,
-            porQue: String(it?.porQue ?? '').slice(0, 200),
-          })),
-        })),
-        geradoPor: 'ia',
-      }, r);
-      const regras = planoPorRegras(r);
-      if (!conferido.plano.entendimento.length) conferido.plano.entendimento = regras.entendimento;
-      if (!conferido.plano.comoMontei.length) conferido.plano.comoMontei = regras.comoMontei;
-      // Só aceita se veio a rotina completa e cada treino ficou com exercícios suficientes.
-      if (conferido.plano.treinos.length === r.dias && conferido.plano.treinos.every((t) => t.itens.length >= 5)) return conferido;
+    ], { response_format: { type: 'json_schema', json_schema: esquema(BIBLIOTECA.map((e) => e.id)) }, max_tokens: 2500, temperature: 0.4 });
+    const bruto = (typeof resposta === 'string' ? JSON.parse(resposta) : resposta) as RespostaIA | null;
+    if (bruto) {
+      const pronto = aplicarPersonalizacao(r, bruto);
+      if (pronto) return pronto;
     }
   } catch (e) {
     console.error('IA falhou, usando regras', e);

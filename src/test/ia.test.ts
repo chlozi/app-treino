@@ -1,43 +1,64 @@
 import { describe, expect, it } from 'vitest';
-import { planoComIA } from '../../servidor/ia.ts';
+import { aplicarPersonalizacao, planoComIA } from '../../servidor/ia.ts';
+import { planoPorRegras } from '../dominio/planejador.ts';
 import type { Respostas } from '../dominio/types.ts';
 
 const r: Respostas = {
-  objetivos: ['Emagrecer'], nivel: 'iniciante', locais: ['casa_livre'], dias: 2, minutos: 45,
+  objetivos: ['Hipertrofia e definição'], nivel: 'intermediaria', locais: ['academia'], dias: 3, minutos: 60,
   dores: ['Joelho'], doresOutro: '', historico: ['Nenhum'], historicoOutro: '', mobilidade: [],
-  ciclo: 'Regular', acompanharCiclo: true, oura: false, sono: 'bem', historia: '',
+  ciclo: 'Regular', acompanharCiclo: true, oura: false, sono: 'bem', historia: 'Fiz ballet, amo glúteo',
 };
 
-function aiFalsa(resposta: unknown) {
-  return { run: async () => ({ response: resposta }) } as unknown as Ai;
-}
+const aiFalsa = (resposta: unknown) => ({ run: async () => ({ response: resposta }) }) as unknown as Ai;
+const base = planoPorRegras(r);
+const forcaA = base.treinos[0].itens.find((i) => i.cargaKg > 0)!;
 
-const item = (exercicioId: string) => ({ exercicioId, series: '3', alvo: 12, descansoSeg: 60, porQue: 'ok' });
-const treino = (nome: string) => ({
-  nome,
-  itens: ['polichinelo-marcha', 'mob-90-90', 'agachamento-livre', 'inventado', 'sentar-levantar', 'step-up', 'flexao-inclinada', 'dead-bug', 'respiracao-diafragmatica'].map(item),
-});
-
-describe('IA do Cloudflare', () => {
-  it('aceita o plano, normaliza tipos e aplica as regras de segurança', async () => {
-    const { plano, correcoes } = await planoComIA(aiFalsa({ entendimento: ['a'], comoMontei: ['b'], treinos: [treino('Inferior'), treino('Superior')] }), r);
-    expect(plano.geradoPor).toBe('ia');
-    expect(plano.treinos.map((t) => t.codigo)).toEqual(['A', 'B']);
-    const ids = plano.treinos.flatMap((t) => t.itens.map((i) => i.exercicioId));
+describe('personalização pela IA', () => {
+  it('mantém a estrutura das regras, aplica textos e limpa vírgulas soltas', () => {
+    const p = aplicarPersonalizacao(r, {
+      entendimento: [', você tem base de ballet e cuida do joelho operado.'],
+      comoMontei: ['Mantive glúteo em todos os treinos porque você ama.'],
+      trocas: [],
+      porQue: [{ exercicioId: forcaA.exercicioId, texto: 'fortalece sem forçar o joelho.' }],
+    })!;
+    expect(p.plano.geradoPor).toBe('ia');
+    expect(p.plano.entendimento[0]).toBe('Você tem base de ballet e cuida do joelho operado.');
+    expect(p.plano.treinos.map((t) => t.itens.length)).toEqual(base.treinos.map((t) => t.itens.length));
+    expect(p.plano.treinos[0].itens.find((i) => i.exercicioId === forcaA.exercicioId)!.porQue).toBe('Fortalece sem forçar o joelho.');
+    expect(p.plano.treinos[0].itens.find((i) => i.exercicioId === forcaA.exercicioId)!.cargaKg).toBe(forcaA.cargaKg);
+  });
+  it('recusa trocas proibidas, de outro bloco ou inventadas', () => {
+    const p = aplicarPersonalizacao(r, {
+      entendimento: ['Frase de entendimento comprida o bastante.'],
+      trocas: [
+        { treino: 'A', sai: forcaA.exercicioId, entra: 'agachamento-livre', motivo: 'x' },
+        { treino: 'A', sai: forcaA.exercicioId, entra: 'prancha', motivo: 'x' },
+        { treino: 'A', sai: forcaA.exercicioId, entra: 'inventado', motivo: 'x' },
+      ],
+    })!;
+    const ids = p.plano.treinos.flatMap((t) => t.itens.map((i) => i.exercicioId));
     expect(ids).not.toContain('agachamento-livre');
-    expect(ids).not.toContain('inventado');
-    expect(plano.treinos[0].itens.every((i) => i.series === 3 && Number.isFinite(i.cargaKg))).toBe(true);
-    expect(correcoes.length).toBeGreaterThan(0);
+    expect(p.plano.treinos[0].itens.map((i) => i.exercicioId)).toEqual(base.treinos[0].itens.map((i) => i.exercicioId));
   });
-  it('aceita a resposta como texto JSON', async () => {
-    const { plano } = await planoComIA(aiFalsa(JSON.stringify({ entendimento: [], comoMontei: [], treinos: [treino('X'), treino('Y')] })), r);
-    expect(plano.geradoPor).toBe('ia');
-    expect(plano.entendimento.length).toBeGreaterThan(0);
-  });
-  it('cai para as regras se faltar treino, vier lixo ou a IA falhar', async () => {
-    expect((await planoComIA(aiFalsa({ treinos: [treino('só um')] }), r)).plano.geradoPor).toBe('regras');
+  it('sem nada útil da IA, fica com as regras', async () => {
+    expect(aplicarPersonalizacao(r, {})).toBeNull();
     expect((await planoComIA(aiFalsa('não é json'), r)).plano.geradoPor).toBe('regras');
     const quebrada = { run: async () => { throw new Error('cota acabou'); } } as unknown as Ai;
     expect((await planoComIA(quebrada, r)).plano.geradoPor).toBe('regras');
+    expect((await planoComIA(aiFalsa(JSON.stringify({ entendimento: ['Você treina há um ano e quer definir.'] })), r)).plano.geradoPor).toBe('ia');
+  });
+});
+
+describe('troca válida', () => {
+  it('troca por outro exercício de força permitido e usa a carga inicial dele', async () => {
+    const { BIBLIOTECA } = await import('../dominio/biblioteca.ts');
+    const { permitido, cuidadosDe } = await import('../dominio/regras.ts');
+    const usados = base.treinos[0].itens.map((i) => i.exercicioId);
+    const entra = BIBLIOTECA.find((e) => e.bloco === 'Força' && !usados.includes(e.id) && e.locais.includes('academia') && permitido(e, cuidadosDe(r)))!;
+    const p = aplicarPersonalizacao(r, { trocas: [{ treino: 'A', sai: forcaA.exercicioId, entra: entra.id, motivo: 'combina com você' }] })!;
+    const item = p.plano.treinos[0].itens.find((i) => i.exercicioId === entra.id)!;
+    expect(item).toBeTruthy();
+    expect(item.series).toBe(forcaA.series);
+    expect(p.correcoes[0]).toContain('combina com você');
   });
 });
