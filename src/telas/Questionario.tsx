@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PERGUNTAS, type Pergunta } from '../../supabase/functions/_shared/perguntas.ts';
-import type { Local, Plano, Respostas } from '../../supabase/functions/_shared/types.ts';
+import { PERGUNTAS, type Pergunta } from '../dominio/perguntas.ts';
+import type { Local, Plano, Respostas } from '../dominio/types.ts';
 import { useApp } from '../lib/contexto.tsx';
 import { gerarPlano, modoDemo } from '../lib/dados.ts';
 
@@ -53,6 +53,7 @@ export default function Questionario() {
   const [gerando, setGerando] = useState(false);
   const [resultado, setResultado] = useState<Plano | null>(null);
   const [erro, setErro] = useState('');
+  const [aviso, setAviso] = useState<string | null>(null);
 
   const p = PERGUNTAS[passo];
 
@@ -73,7 +74,8 @@ export default function Questionario() {
     setGerando(true);
     setErro('');
     try {
-      const { plano } = await gerarPlano(paraRespostas(v));
+      const { plano, aviso } = await gerarPlano(paraRespostas(v));
+      setAviso(aviso ?? null);
       setPlano(plano);
       setResultado(plano);
       await recarregar();
@@ -109,7 +111,7 @@ export default function Questionario() {
           <h3>Sua rotina</h3>
           {resultado.treinos.map((t) => <p key={t.codigo}><b>Treino {t.codigo}</b> · {t.nome} · {t.itens.length} exercícios</p>)}
         </div>
-        {resultado.geradoPor === 'regras' && !modoDemo && <p className="nota">A IA não respondeu agora, então montei pelas regras do app. Dá pra refazer depois em Meu plano.</p>}
+        {resultado.geradoPor === 'regras' && !modoDemo && <p className="nota">{aviso ?? 'A IA não respondeu agora, então montei pelas regras do app. Dá pra refazer depois em Meu plano.'}</p>}
         <button className="botao" onClick={() => nav('/')}>Começar</button>
       </div>
     );

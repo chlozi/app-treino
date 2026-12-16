@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { LOCAIS } from '../../supabase/functions/_shared/perguntas.ts';
+import { LOCAIS } from '../dominio/perguntas.ts';
+import Convites from '../componentes/Convites.tsx';
 import { useApp } from '../lib/contexto.tsx';
 import { mandarForca, modoDemo, ouvirGrupo, sessoesDoGrupo, type Sessao } from '../lib/dados.ts';
 
@@ -46,13 +46,7 @@ export default function Amigas() {
   return (
     <div>
       <h1>{perfil?.grupoNome ?? 'Amigas'}</h1>
-      {perfil?.codigoConvite && <p className="sub">Código para chamar amigas: <b className="codigo">{perfil.codigoConvite}</b></p>}
-      {!perfil?.grupoId && (
-        <div className="cartao">
-          {modoDemo ? <p>No modo demonstração você vê só os seus treinos.</p> : <p>Você ainda não está num grupo.</p>}
-          {!modoDemo && <Link className="botao" to="/grupo">Criar ou entrar num grupo</Link>}
-        </div>
-      )}
+      {modoDemo && <div className="cartao"><p>No modo demonstração você vê só os seus treinos.</p></div>}
 
       {treinando.length > 0 && <h3>Treinando agora</h3>}
       {treinando.map((s) => (
@@ -98,6 +92,8 @@ export default function Amigas() {
           </span>
         </div>
       ))}
+
+      <Convites />
     </div>
   );
 }

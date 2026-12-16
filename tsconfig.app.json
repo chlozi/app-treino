@@ -22,5 +22,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "supabase/functions/_shared/types.ts", "supabase/functions/_shared/biblioteca.ts", "supabase/functions/_shared/regras.ts", "supabase/functions/_shared/planejador.ts", "supabase/functions/_shared/adaptar.ts", "supabase/functions/_shared/perguntas.ts"]
+  "include": ["src"]
 }

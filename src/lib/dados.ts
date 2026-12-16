@@ -1,21 +1,19 @@
-// Camada de dados. Com as variáveis do Supabase configuradas, tudo vai para o banco.
-// Sem elas, o app roda em "modo demonstração": salva só neste aparelho e monta o plano sem IA.
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { planoPorRegras } from '../../supabase/functions/_shared/planejador.ts';
-import type { Feedback, Plano, Respostas } from '../../supabase/functions/_shared/types.ts';
+// Camada de dados. Quando o app roda no Cloudflare, tudo vai para a API (/api) e o banco D1.
+// Sem a API (ex.: abrindo só os arquivos), o app roda em "modo demonstração":
+// salva só neste aparelho e monta o plano sem IA.
+import { planoPorRegras } from '../dominio/planejador.ts';
+import type { Feedback, Plano, Respostas } from '../dominio/types.ts';
 
-const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const CHAVE = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-
-export const sb: SupabaseClient | null = URL && CHAVE ? createClient(URL, CHAVE) : null;
-export const modoDemo = !sb;
+export let modoDemo = true;
 
 export interface Perfil {
   id: string;
   nome: string;
+  usuario: string;
   grupoId: string | null;
   grupoNome: string | null;
-  codigoConvite: string | null;
+  /** Quem criou o grupo: só ela gera convites. */
+  souDona: boolean;
 }
 
 export interface Sessao {
@@ -49,8 +47,23 @@ export interface MensagemCoach {
   texto: string;
 }
 
+export interface Convite {
+  codigo: string;
+  tipo: 'entrar' | 'nova_senha';
+  para: string;
+  expiraEm: string;
+  usadoEm: string | null;
+  usadoPorNome: string | null;
+}
+
+export interface Membro {
+  id: string;
+  nome: string;
+  usuario: string;
+}
+
 // ---------------------------------------------------------------------------
-// Armazenamento local (modo demonstração e cache)
+// Armazenamento local (modo demonstração e login)
 const local = {
   ler<T>(chave: string, padrao: T): T {
     try {
@@ -63,293 +76,266 @@ const local = {
   gravar(chave: string, valor: unknown) {
     localStorage.setItem('treino:' + chave, JSON.stringify(valor));
   },
+  apagar(chave: string) {
+    localStorage.removeItem('treino:' + chave);
+  },
 };
 
 function id() {
   return crypto.randomUUID();
 }
 
-function erro(e: { message: string } | null) {
-  if (e) throw new Error(e.message);
+// ---------------------------------------------------------------------------
+// API
+
+const BASE = import.meta.env.BASE_URL + 'api/';
+
+async function api<T>(metodo: string, caminho: string, corpo?: unknown): Promise<T> {
+  const token = local.ler<string | null>('token', null);
+  const resp = await fetch(BASE + caminho, {
+    method: metodo,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: corpo === undefined ? undefined : JSON.stringify(corpo),
+  });
+  const dados = (await resp.json().catch(() => ({}))) as T & { erro?: string };
+  if (resp.status === 401 && token && !caminho.startsWith('entrar')) local.apagar('token');
+  if (!resp.ok) throw new Error(dados.erro ?? 'Não consegui falar com o servidor. Tenta de novo.');
+  return dados;
+}
+
+/** Descobre se a API existe. Chamar uma vez ao abrir o app. */
+export async function detectarServidor(): Promise<void> {
+  try {
+    const r = await fetch(BASE + 'saude', { cache: 'no-store' });
+    modoDemo = !(r.ok && (r.headers.get('content-type') ?? '').includes('json'));
+  } catch {
+    modoDemo = true;
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Conta
 
-export async function enviarCodigo(email: string) {
-  if (!sb) return;
-  const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
-  erro(error);
+/** O grupo já existe? Se não, a primeira pessoa cria e vira a dona. */
+export async function grupoJaExiste(): Promise<boolean> {
+  if (modoDemo) return true;
+  return (await api<{ temGrupo: boolean }>('GET', 'estado')).temGrupo;
 }
 
-export async function confirmarCodigo(email: string, codigo: string) {
-  if (!sb) return;
-  const { error } = await sb.auth.verifyOtp({ email, token: codigo.trim(), type: 'email' });
-  erro(error);
+export async function criarConta(d: { usuario: string; nome: string; senha: string; convite?: string; nomeGrupo?: string }) {
+  if (modoDemo) {
+    local.gravar('perfil', { id: id(), nome: d.nome, usuario: d.usuario, grupoId: null, grupoNome: null, souDona: false });
+    return;
+  }
+  const { token } = await api<{ token: string }>('POST', 'cadastro', d);
+  local.gravar('token', token);
+}
+
+export async function entrar(usuario: string, senha: string) {
+  const { token } = await api<{ token: string }>('POST', 'entrar', { usuario, senha });
+  local.gravar('token', token);
+}
+
+export async function trocarSenhaComCodigo(usuario: string, codigo: string, senha: string) {
+  const { token } = await api<{ token: string }>('POST', 'nova-senha', { usuario, codigo, senha });
+  local.gravar('token', token);
 }
 
 export async function sair() {
-  if (sb) await sb.auth.signOut();
-  else localStorage.removeItem('treino:perfil');
-}
-
-export async function meuPerfil(): Promise<Perfil | null> {
-  if (!sb) return local.ler<Perfil | null>('perfil', null);
-  const { data } = await sb.auth.getUser();
-  const user = data.user;
-  if (!user) return null;
-  const { data: m } = await sb.from('membros').select('nome, grupo_id, grupos(nome, codigo_convite)')
-    .eq('user_id', user.id).order('entrou_em', { ascending: false }).limit(1).maybeSingle();
-  const g = (m?.grupos ?? null) as unknown as { nome: string; codigo_convite: string } | null;
-  return {
-    id: user.id,
-    nome: m?.nome ?? (user.user_metadata?.nome as string | undefined) ?? '',
-    grupoId: m?.grupo_id ?? null,
-    grupoNome: g?.nome ?? null,
-    codigoConvite: g?.codigo_convite ?? null,
-  };
-}
-
-export async function salvarNome(nome: string) {
-  if (!sb) {
-    const p = local.ler<Perfil | null>('perfil', null);
-    local.gravar('perfil', { id: p?.id ?? id(), nome, grupoId: null, grupoNome: null, codigoConvite: null });
-    return;
-  }
-  const { error } = await sb.auth.updateUser({ data: { nome } });
-  erro(error);
-}
-
-export async function criarGrupo(nomeGrupo: string, meuNome: string) {
-  if (!sb) throw new Error('Grupos precisam do Supabase configurado.');
-  const { error } = await sb.rpc('criar_grupo', { nome_grupo: nomeGrupo, meu_nome: meuNome });
-  erro(error);
-}
-
-export async function entrarNoGrupo(codigo: string, meuNome: string) {
-  if (!sb) throw new Error('Grupos precisam do Supabase configurado.');
-  const { error } = await sb.rpc('entrar_no_grupo', { codigo, meu_nome: meuNome });
-  erro(error);
+  if (modoDemo) return local.apagar('perfil');
+  await api('POST', 'sair').catch(() => {});
+  local.apagar('token');
 }
 
 export async function apagarMinhaConta() {
-  if (!sb) {
-    Object.keys(localStorage).filter((k) => k.startsWith('treino:')).forEach((k) => localStorage.removeItem(k));
-    return;
+  if (!modoDemo) await api('DELETE', 'conta');
+  Object.keys(localStorage).filter((k) => k.startsWith('treino:')).forEach((k) => localStorage.removeItem(k));
+}
+
+/** Perfil, respostas e plano de uma vez. */
+export async function carregarTudo(): Promise<{ perfil: Perfil | null; respostas: Respostas | null; plano: Plano | null }> {
+  if (modoDemo) {
+    return { perfil: local.ler('perfil', null), respostas: local.ler('respostas', null), plano: local.ler('plano', null) };
   }
-  const { error } = await sb.rpc('apagar_minha_conta');
-  erro(error);
-  await sb.auth.signOut();
+  if (!local.ler('token', null)) return { perfil: null, respostas: null, plano: null };
+  try {
+    return await api('GET', 'eu');
+  } catch {
+    return { perfil: null, respostas: null, plano: null };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Convites (só a dona)
+
+export async function listarConvites(): Promise<{ convites: Convite[]; membros: Membro[] }> {
+  if (modoDemo) return { convites: [], membros: [] };
+  const r = await api<{ convites: Record<string, string | null>[]; membros: Membro[] }>('GET', 'convites');
+  return {
+    membros: r.membros,
+    convites: r.convites.map((c) => ({
+      codigo: c.codigo!, tipo: c.tipo as Convite['tipo'], para: c.para ?? '', expiraEm: c.expira_em!,
+      usadoEm: c.usado_em, usadoPorNome: c.usado_por_nome,
+    })),
+  };
+}
+
+export async function criarConvite(para: string, tipo: Convite['tipo'] = 'entrar', paraUser?: string): Promise<string> {
+  return (await api<{ codigo: string }>('POST', 'convites', { para, tipo, paraUser })).codigo;
+}
+
+export async function apagarConvite(codigo: string) {
+  await api('DELETE', `convites/${encodeURIComponent(codigo)}`);
 }
 
 // ---------------------------------------------------------------------------
 // Questionário e plano
 
-export async function minhasRespostas(): Promise<Respostas | null> {
-  if (!sb) return local.ler<Respostas | null>('respostas', null);
-  const { data } = await sb.from('respostas').select('dados').maybeSingle();
-  return (data?.dados as Respostas) ?? null;
-}
-
-export async function meuPlano(): Promise<Plano | null> {
-  if (!sb) return local.ler<Plano | null>('plano', null);
-  const { data } = await sb.from('planos').select('plano').eq('ativo', true).maybeSingle();
-  return (data?.plano as Plano) ?? null;
-}
-
 /** Gera o plano (com IA no servidor; sem servidor, pelas regras) e salva. */
-export async function gerarPlano(respostas: Respostas): Promise<{ plano: Plano; correcoes: string[] }> {
-  if (!sb) {
+export async function gerarPlano(respostas: Respostas): Promise<{ plano: Plano; correcoes: string[]; aviso?: string | null }> {
+  if (modoDemo) {
     const plano = planoPorRegras(respostas);
     local.gravar('respostas', respostas);
     local.gravar('plano', plano);
     return { plano, correcoes: [] };
   }
-  const { data, error } = await sb.functions.invoke('gerar-plano', { body: { respostas } });
-  if (error || !data?.plano) {
-    // Servidor fora do ar: monta pelas regras para não travar ninguém.
-    const plano = planoPorRegras(respostas);
-    await sb.from('respostas').upsert({ user_id: (await sb.auth.getUser()).data.user!.id, dados: respostas });
-    await sb.from('planos').update({ ativo: false }).eq('ativo', true);
-    await sb.from('planos').insert({ plano, ativo: true });
-    return { plano, correcoes: [] };
-  }
-  return data as { plano: Plano; correcoes: string[] };
+  return api('POST', 'plano', { respostas });
 }
 
 export async function salvarPlano(plano: Plano) {
-  if (!sb) return local.gravar('plano', plano);
-  const { error } = await sb.from('planos').update({ plano }).eq('ativo', true);
-  erro(error);
+  if (modoDemo) return local.gravar('plano', plano);
+  await api('PUT', 'plano', { plano });
 }
 
 // ---------------------------------------------------------------------------
 // Ciclo
 
 export async function ultimaMenstruacao(): Promise<string | null> {
-  if (!sb) return local.ler<string | null>('ciclo', null);
-  const { data } = await sb.from('ciclo').select('inicio').order('inicio', { ascending: false }).limit(1);
-  return data?.[0]?.inicio ?? null;
+  if (modoDemo) return local.ler<string | null>('ciclo', null);
+  return (await api<{ ultima: string | null }>('GET', 'ciclo')).ultima;
 }
 
 export async function registrarMenstruacao(dia: string) {
-  if (!sb) return local.gravar('ciclo', dia);
-  const { error } = await sb.from('ciclo').upsert({ inicio: dia }, { onConflict: 'user_id,inicio' });
-  erro(error);
+  if (modoDemo) return local.gravar('ciclo', dia);
+  await api('POST', 'ciclo', { inicio: dia });
 }
 
 // ---------------------------------------------------------------------------
-// Sessões de treino
+// Treinos
 
-interface LinhaSessao {
-  id: string; user_id: string; treino_codigo: string; treino_nome: string; local: string;
+interface LinhaTreino {
+  id: string; user_id: string; nome?: string; treino_codigo: string; treino_nome: string; local: string;
   status: Sessao['status']; exercicio_atual: number; total_exercicios: number;
-  iniciado_em: string; terminado_em: string | null;
+  iniciado_em: string; terminado_em: string | null; forcas?: number; mandei?: number;
 }
 
-export async function iniciarSessao(perfil: Perfil, treinoCodigo: string, treinoNome: string, localTreino: string, total: number): Promise<string> {
-  const nova: LinhaSessao = {
-    id: id(), user_id: perfil.id, treino_codigo: treinoCodigo, treino_nome: treinoNome, local: localTreino,
-    status: 'treinando', exercicio_atual: 1, total_exercicios: total,
-    iniciado_em: new Date().toISOString(), terminado_em: null,
-  };
-  if (!sb) {
-    local.gravar('sessoes', [nova, ...local.ler<LinhaSessao[]>('sessoes', [])].slice(0, 100));
-    return nova.id;
+export async function iniciarSessao(perfil: Perfil, codigo: string, nome: string, localTreino: string, total: number): Promise<string> {
+  const novoId = id();
+  if (modoDemo) {
+    const nova: LinhaTreino = {
+      id: novoId, user_id: perfil.id, treino_codigo: codigo, treino_nome: nome, local: localTreino, status: 'treinando',
+      exercicio_atual: 1, total_exercicios: total, iniciado_em: new Date().toISOString(), terminado_em: null,
+    };
+    local.gravar('treinos', [nova, ...local.ler<LinhaTreino[]>('treinos', [])].slice(0, 100));
+    return novoId;
   }
-  const { error } = await sb.from('sessoes').insert({ ...nova, grupo_id: perfil.grupoId });
-  erro(error);
-  return nova.id;
+  await api('POST', 'treinos', { id: novoId, codigo, nome, local: localTreino, total });
+  return novoId;
 }
 
-export async function atualizarSessao(sessaoId: string, mudanca: { exercicio_atual?: number; status?: Sessao['status'] }) {
-  const extra = mudanca.status && mudanca.status !== 'treinando' ? { terminado_em: new Date().toISOString() } : {};
-  if (!sb) {
-    const lista = local.ler<LinhaSessao[]>('sessoes', []).map((s) => (s.id === sessaoId ? { ...s, ...mudanca, ...extra } : s));
-    return local.gravar('sessoes', lista);
+export async function atualizarSessao(treinoId: string, mudanca: { exercicio_atual?: number; status?: Sessao['status'] }) {
+  if (modoDemo) {
+    const extra = mudanca.status && mudanca.status !== 'treinando' ? { terminado_em: new Date().toISOString() } : {};
+    return local.gravar('treinos', local.ler<LinhaTreino[]>('treinos', []).map((s) => (s.id === treinoId ? { ...s, ...mudanca, ...extra } : s)));
   }
-  await sb.from('sessoes').update({ ...mudanca, ...extra }).eq('id', sessaoId);
+  await api('PATCH', `treinos/${treinoId}`, mudanca).catch(() => {});
 }
 
-export async function registrarSerie(sessaoId: string, exercicioId: string, serie: number, valores: { reps?: number; segundos?: number; cargaKg?: number }) {
-  if (!sb) return;
-  await sb.from('series_feitas').insert({
-    sessao_id: sessaoId, exercicio_id: exercicioId, serie,
-    reps: valores.reps ?? null, segundos: valores.segundos ?? null, carga_kg: valores.cargaKg ?? null,
-  });
+export async function registrarSerie(treinoId: string, exercicioId: string, serie: number, valores: { reps?: number; segundos?: number; cargaKg?: number }) {
+  if (modoDemo) return;
+  await api('POST', 'series', { treinoId, exercicioId, serie, ...valores }).catch(() => {});
 }
 
-export async function registrarFeedbackExercicio(sessaoId: string, exercicioId: string, feedback: Feedback) {
-  if (!sb) return;
-  await sb.from('feedback_exercicio').insert({ sessao_id: sessaoId, exercicio_id: exercicioId, feedback });
+export async function registrarFeedbackExercicio(treinoId: string, exercicioId: string, feedback: Feedback) {
+  if (modoDemo) return;
+  await api('POST', 'feedback-exercicio', { treinoId, exercicioId, feedback }).catch(() => {});
 }
 
 /** Código do último treino concluído, para sugerir o próximo da rotina. */
-export async function ultimoTreinoFeito(perfil: Perfil): Promise<string | null> {
-  if (!sb) return local.ler<LinhaSessao[]>('sessoes', []).find((s) => s.status === 'concluido')?.treino_codigo ?? null;
-  const { data } = await sb.from('sessoes').select('treino_codigo').eq('user_id', perfil.id).eq('status', 'concluido')
-    .order('iniciado_em', { ascending: false }).limit(1);
-  return data?.[0]?.treino_codigo ?? null;
+export async function ultimoTreinoFeito(): Promise<string | null> {
+  if (modoDemo) return local.ler<LinhaTreino[]>('treinos', []).find((s) => s.status === 'concluido')?.treino_codigo ?? null;
+  return (await api<{ codigo: string | null }>('GET', 'ultimo-treino')).codigo;
 }
 
-/** Sessões do grupo nos últimos 7 dias, com nomes e forças. */
+/** Treinos do grupo nos últimos 7 dias, com nomes e forças. */
 export async function sessoesDoGrupo(perfil: Perfil): Promise<Sessao[]> {
-  if (!sb) {
-    return local.ler<LinhaSessao[]>('sessoes', []).slice(0, 30).map((s) => ({
-      ...converter(s), nome: perfil.nome || 'Você', forcas: 0, mandeiForca: false,
-    }));
-  }
-  const desde = new Date(Date.now() - 7 * 864e5).toISOString();
-  let consulta = sb.from('sessoes').select('*, forcas(de_user)').gte('iniciado_em', desde)
-    .order('iniciado_em', { ascending: false }).limit(60);
-  consulta = perfil.grupoId ? consulta.or(`grupo_id.eq.${perfil.grupoId},user_id.eq.${perfil.id}`) : consulta.eq('user_id', perfil.id);
-  const [{ data: linhas }, { data: membros }] = await Promise.all([
-    consulta,
-    perfil.grupoId ? sb.from('membros').select('user_id, nome').eq('grupo_id', perfil.grupoId) : Promise.resolve({ data: [] }),
-  ]);
-  const nomes = new Map((membros ?? []).map((m: { user_id: string; nome: string }) => [m.user_id, m.nome]));
-  return (linhas ?? []).map((l: LinhaSessao & { forcas: { de_user: string }[] }) => ({
-    ...converter(l),
-    nome: l.user_id === perfil.id ? 'Você' : nomes.get(l.user_id) ?? 'Amiga',
-    forcas: l.forcas?.length ?? 0,
-    mandeiForca: !!l.forcas?.some((f) => f.de_user === perfil.id),
-  }));
-}
-
-function converter(l: LinhaSessao): Omit<Sessao, 'nome' | 'forcas' | 'mandeiForca'> {
-  return {
+  const linhas = modoDemo
+    ? local.ler<LinhaTreino[]>('treinos', []).filter((s) => s.status !== 'abandonado').slice(0, 30)
+    : (await api<{ treinos: LinhaTreino[] }>('GET', 'painel')).treinos;
+  return linhas.map((l) => ({
     id: l.id, userId: l.user_id, treinoCodigo: l.treino_codigo, treinoNome: l.treino_nome, local: l.local,
     status: l.status, exercicioAtual: l.exercicio_atual, totalExercicios: l.total_exercicios,
     iniciadoEm: l.iniciado_em, terminadoEm: l.terminado_em,
-  };
+    nome: l.user_id === perfil.id ? 'Você' : l.nome ?? 'Amiga',
+    forcas: l.forcas ?? 0, mandeiForca: !!l.mandei,
+  }));
 }
 
-export async function mandarForca(sessaoId: string) {
-  if (!sb) return;
-  const { error } = await sb.from('forcas').insert({ sessao_id: sessaoId });
-  erro(error);
+export async function mandarForca(treinoId: string) {
+  if (modoDemo) return;
+  await api('POST', 'forcas', { treinoId });
 }
 
-/** Avisa quando algo muda no painel do grupo. Retorna a função para parar. */
+/** Atualiza o painel do grupo a cada 15 segundos enquanto a tela está aberta. Retorna a função para parar. */
 export function ouvirGrupo(aoMudar: () => void): () => void {
-  if (!sb) return () => {};
-  const canal = sb.channel('painel')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'sessoes' }, aoMudar)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'forcas' }, aoMudar)
-    .subscribe();
-  return () => {
-    sb!.removeChannel(canal);
-  };
+  if (modoDemo) return () => {};
+  const t = setInterval(() => {
+    if (document.visibilityState === 'visible') aoMudar();
+  }, 15_000);
+  return () => clearInterval(t);
 }
 
 // ---------------------------------------------------------------------------
 // Feedback do app
 
 export async function listarFeedbackApp(perfil: Perfil): Promise<FeedbackApp[]> {
-  if (!sb || !perfil.grupoId) return local.ler<FeedbackApp[]>('feedback_app', []);
-  const [{ data }, { data: membros }] = await Promise.all([
-    sb.from('feedback_app').select('*').eq('grupo_id', perfil.grupoId).order('criado_em', { ascending: false }),
-    sb.from('membros').select('user_id, nome').eq('grupo_id', perfil.grupoId),
-  ]);
-  const nomes = new Map((membros ?? []).map((m: { user_id: string; nome: string }) => [m.user_id, m.nome]));
-  return (data ?? []).map((f) => ({
-    id: f.id, nome: f.user_id === perfil.id ? 'Você' : nomes.get(f.user_id) ?? 'Amiga',
-    tipo: f.tipo, area: f.area, texto: f.texto, status: f.status, criadoEm: f.criado_em,
-  }));
+  if (modoDemo) return local.ler<FeedbackApp[]>('feedback_app', []);
+  const { feedback } = await api<{ feedback: (Omit<FeedbackApp, 'criadoEm'> & { user_id: string; criado_em: string })[] }>('GET', 'feedback-app');
+  return feedback.map((f) => ({ ...f, nome: f.user_id === perfil.id ? 'Você' : f.nome, criadoEm: f.criado_em }));
 }
 
-export async function enviarFeedbackApp(perfil: Perfil, f: Pick<FeedbackApp, 'tipo' | 'area' | 'texto'>) {
-  if (!sb || !perfil.grupoId) {
+export async function enviarFeedbackApp(f: Pick<FeedbackApp, 'tipo' | 'area' | 'texto'>) {
+  if (modoDemo) {
     const novo: FeedbackApp = { ...f, id: id(), nome: 'Você', status: 'Novo', criadoEm: new Date().toISOString() };
     return local.gravar('feedback_app', [novo, ...local.ler<FeedbackApp[]>('feedback_app', [])]);
   }
-  const { error } = await sb.from('feedback_app').insert({ ...f, grupo_id: perfil.grupoId });
-  erro(error);
+  await api('POST', 'feedback-app', f);
 }
 
-export async function mudarStatusFeedback(perfil: Perfil, feedbackId: string, status: FeedbackApp['status']) {
-  if (!sb || !perfil.grupoId) {
+export async function mudarStatusFeedback(feedbackId: string, status: FeedbackApp['status']) {
+  if (modoDemo) {
     return local.gravar('feedback_app', local.ler<FeedbackApp[]>('feedback_app', []).map((f) => (f.id === feedbackId ? { ...f, status } : f)));
   }
-  await sb.from('feedback_app').update({ status }).eq('id', feedbackId);
+  await api('PATCH', `feedback-app/${feedbackId}`, { status });
 }
 
 // ---------------------------------------------------------------------------
 // Coach
 
 export async function conversaCoach(): Promise<MensagemCoach[]> {
-  if (!sb) return local.ler<MensagemCoach[]>('coach', []);
-  const { data } = await sb.from('coach_mensagens').select('papel, texto').order('criado_em', { ascending: true }).limit(60);
-  return (data ?? []) as MensagemCoach[];
+  if (modoDemo) return local.ler<MensagemCoach[]>('coach', []);
+  return (await api<{ mensagens: MensagemCoach[] }>('GET', 'coach')).mensagens;
 }
 
 export async function perguntarCoach(mensagem: string): Promise<string> {
-  if (!sb) {
-    const resposta = 'No modo demonstração a coach não fala ainda. Quando o app estiver ligado ao servidor, a IA responde aqui com base no seu plano e no seu histórico.';
+  if (modoDemo) {
+    const resposta = 'No modo demonstração a coach não fala ainda. Quando o app estiver no Cloudflare com a chave da IA, ela responde aqui com base no seu plano e no seu histórico.';
     local.gravar('coach', [...local.ler<MensagemCoach[]>('coach', []), { papel: 'eu', texto: mensagem }, { papel: 'coach', texto: resposta }]);
     return resposta;
   }
-  const { data, error } = await sb.functions.invoke('coach', { body: { mensagem } });
-  if (error) return 'Não consegui falar com a coach agora. Tenta de novo daqui a pouco?';
-  return (data?.resposta as string) ?? '';
+  try {
+    return (await api<{ resposta: string }>('POST', 'coach', { mensagem })).resposta;
+  } catch (e) {
+    return (e as Error).message;
+  }
 }

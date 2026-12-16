@@ -166,3 +166,12 @@ label { font-size: 14px; font-weight: 600; display: block; }
 .etiqueta.erro { background: #fde8ef; color: var(--erro); }
 .status { font-size: 12px; font-weight: 700; border: 1px solid var(--borda); padding: 4px 8px; border-radius: 8px; }
 .feedback-item p { margin: 8px 0 0; line-height: 1.4; }
+
+/* Convites */
+.convite { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--borda); }
+.convite:last-child { border-bottom: 0; }
+.convite > span { flex: 1; }
+.convite .chip { padding: 6px 10px; font-size: 13px; }
+.convite-novo { text-align: center; margin-top: 12px; }
+.codigo.grande { display: block; font-size: 30px; margin: 6px 0; }
+.centralizado { text-align: center; }

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { adaptarTreino, diaDoCiclo } from '../../supabase/functions/_shared/adaptar.ts';
-import { POR_ID } from '../../supabase/functions/_shared/biblioteca.ts';
-import { LOCAIS } from '../../supabase/functions/_shared/perguntas.ts';
-import type { CheckIn as TipoCheckIn, Local } from '../../supabase/functions/_shared/types.ts';
+import { adaptarTreino, diaDoCiclo } from '../dominio/adaptar.ts';
+import { POR_ID } from '../dominio/biblioteca.ts';
+import { LOCAIS } from '../dominio/perguntas.ts';
+import type { CheckIn as TipoCheckIn, Local } from '../dominio/types.ts';
 import { useApp } from '../lib/contexto.tsx';
 import { iniciarSessao, ultimaMenstruacao } from '../lib/dados.ts';
 import { gravarTreinoAtivo } from '../lib/treinoAtivo.ts';

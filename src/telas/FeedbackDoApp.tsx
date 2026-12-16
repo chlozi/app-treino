@@ -24,7 +24,7 @@ export default function FeedbackDoApp() {
   }, [carregar]);
 
   async function enviar() {
-    await enviarFeedbackApp(perfil!, { tipo, area, texto: texto.trim() });
+    await enviarFeedbackApp({ tipo, area, texto: texto.trim() });
     setTexto('');
     setEnviado(true);
     carregar();
@@ -32,7 +32,7 @@ export default function FeedbackDoApp() {
 
   async function status(f: FeedbackApp) {
     const prox = STATUS[(STATUS.indexOf(f.status) + 1) % STATUS.length];
-    await mudarStatusFeedback(perfil!, f.id, prox);
+    await mudarStatusFeedback(f.id, prox);
     carregar();
   }
 

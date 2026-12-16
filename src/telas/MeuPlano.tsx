@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { diaDoCiclo, faseDoCiclo } from '../../supabase/functions/_shared/adaptar.ts';
-import { POR_ID } from '../../supabase/functions/_shared/biblioteca.ts';
+import { diaDoCiclo, faseDoCiclo } from '../dominio/adaptar.ts';
+import { POR_ID } from '../dominio/biblioteca.ts';
 import { useApp } from '../lib/contexto.tsx';
-import { apagarMinhaConta, modoDemo, registrarMenstruacao, sair, ultimaMenstruacao } from '../lib/dados.ts';
+import { apagarMinhaConta, registrarMenstruacao, sair, ultimaMenstruacao } from '../lib/dados.ts';
 
 const FASES = { menstruacao: 'Menstruação', folicular: 'Fase folicular', ovulacao: 'Ovulação', lutea: 'Fase lútea' };
 
@@ -31,8 +31,12 @@ export default function MeuPlano() {
 
   async function apagar() {
     if (!window.confirm('Apagar sua conta e todos os seus dados? Não tem volta.')) return;
-    await apagarMinhaConta();
-    await recarregar();
+    try {
+      await apagarMinhaConta();
+      await recarregar();
+    } catch (e) {
+      window.alert((e as Error).message);
+    }
   }
 
   const dia = diaDoCiclo(ultima);
@@ -86,8 +90,8 @@ export default function MeuPlano() {
         <span className="letra">💬</span>
         <span><b>Dar feedback do app</b><small>Ideias, coisas que deram errado, o que vocês amaram</small></span>
       </Link>
-      {!modoDemo && <Link className="cartao linha" to="/grupo"><span className="letra">👯</span><span><b>Grupo</b><small>{perfil?.grupoNome ?? 'Criar ou entrar num grupo'}</small></span></Link>}
 
+      {perfil?.usuario && <p className="nota centralizado">Você entra como <b>{perfil.usuario}</b>{perfil.grupoNome ? ` no grupo ${perfil.grupoNome}` : ''}.</p>}
       <button className="link" onClick={async () => { await sair(); await recarregar(); }}>Sair</button>
       <button className="link perigo" onClick={apagar}>Apagar minha conta e meus dados</button>
     </div>

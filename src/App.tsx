@@ -1,8 +1,6 @@
 import { HashRouter, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { ProvedorApp, useApp } from './lib/contexto.tsx';
-import { modoDemo } from './lib/dados.ts';
 import Entrar from './telas/Entrar.tsx';
-import Grupo from './telas/Grupo.tsx';
 import Questionario from './telas/Questionario.tsx';
 import Inicio from './telas/Inicio.tsx';
 import CheckIn from './telas/CheckIn.tsx';
@@ -17,15 +15,14 @@ function Rotas() {
   const { pathname } = useLocation();
   if (carregando) return <div className="carregando">Carregando…</div>;
   if (!perfil || !perfil.nome) return <Entrar />;
-  if (!plano && pathname !== '/questionario' && pathname !== '/grupo') return <Navigate to={perfil.grupoId || modoDemo ? '/questionario' : '/grupo'} replace />;
+  if (!plano && pathname !== '/questionario') return <Navigate to="/questionario" replace />;
 
-  const semMenu = ['/questionario', '/treino', '/grupo'].some((p) => pathname.startsWith(p)) || pathname.startsWith('/checkin');
+  const semMenu = ['/questionario', '/treino'].some((p) => pathname.startsWith(p)) || pathname.startsWith('/checkin');
   return (
     <>
       <main className={semMenu ? 'tela' : 'tela com-menu'}>
         <Routes>
           <Route path="/" element={<Inicio />} />
-          <Route path="/grupo" element={<Grupo />} />
           <Route path="/questionario" element={<Questionario />} />
           <Route path="/checkin/:codigo" element={<CheckIn />} />
           <Route path="/treino" element={<TreinoAoVivo />} />

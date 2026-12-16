@@ -1,5 +1,5 @@
 // Treino em andamento, guardado no aparelho para sobreviver a um recarregar da página.
-import type { Feedback, ItemTreino, Local } from '../../supabase/functions/_shared/types.ts';
+import type { Feedback, ItemTreino, Local } from '../dominio/types.ts';
 
 export interface TreinoAtivo {
   sessaoId: string;

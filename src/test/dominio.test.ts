@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { BIBLIOTECA } from '../../supabase/functions/_shared/biblioteca.ts';
-import { cuidadosDe, conferirPlano, substituto } from '../../supabase/functions/_shared/regras.ts';
-import { planoPorRegras } from '../../supabase/functions/_shared/planejador.ts';
-import { adaptarTreino, aplicarFeedback, diaDoCiclo, faseDoCiclo } from '../../supabase/functions/_shared/adaptar.ts';
-import type { Respostas } from '../../supabase/functions/_shared/types.ts';
+import { BIBLIOTECA } from '../dominio/biblioteca.ts';
+import { cuidadosDe, conferirPlano, substituto } from '../dominio/regras.ts';
+import { planoPorRegras } from '../dominio/planejador.ts';
+import { adaptarTreino, aplicarFeedback, diaDoCiclo, faseDoCiclo } from '../dominio/adaptar.ts';
+import type { Respostas } from '../dominio/types.ts';
 
 const base: Respostas = {
   objetivos: ['Hipertrofia e definição'], nivel: 'intermediaria', locais: ['academia'], dias: 4, minutos: 60,

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { Plano, Respostas } from '../../supabase/functions/_shared/types.ts';
-import { meuPerfil, meuPlano, minhasRespostas, sb, type Perfil } from './dados.ts';
+import type { Plano, Respostas } from '../dominio/types.ts';
+import { carregarTudo, detectarServidor, type Perfil } from './dados.ts';
 
 interface Estado {
   carregando: boolean;
@@ -20,26 +20,15 @@ export function ProvedorApp({ children }: { children: ReactNode }) {
   const [plano, setPlano] = useState<Plano | null>(null);
 
   const recarregar = useCallback(async () => {
-    const p = await meuPerfil();
-    setPerfil(p);
-    if (p) {
-      const [r, pl] = await Promise.all([minhasRespostas(), meuPlano()]);
-      setRespostas(r);
-      setPlano(pl);
-    } else {
-      setRespostas(null);
-      setPlano(null);
-    }
+    const tudo = await carregarTudo();
+    setPerfil(tudo.perfil);
+    setRespostas(tudo.respostas);
+    setPlano(tudo.plano);
     setCarregando(false);
   }, []);
 
   useEffect(() => {
-    recarregar();
-    if (!sb) return;
-    const { data } = sb.auth.onAuthStateChange((evento) => {
-      if (evento === 'SIGNED_IN' || evento === 'SIGNED_OUT') recarregar();
-    });
-    return () => data.subscription.unsubscribe();
+    detectarServidor().then(recarregar);
   }, [recarregar]);
 
   return <Ctx.Provider value={{ carregando, perfil, respostas, plano, recarregar, setPlano }}>{children}</Ctx.Provider>;

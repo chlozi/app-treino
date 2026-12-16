@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { diaDoCiclo, faseDoCiclo } from '../../supabase/functions/_shared/adaptar.ts';
+import { diaDoCiclo, faseDoCiclo } from '../dominio/adaptar.ts';
 import { useApp } from '../lib/contexto.tsx';
 import { ouvirGrupo, sessoesDoGrupo, ultimaMenstruacao, ultimoTreinoFeito, type Sessao } from '../lib/dados.ts';
 import { lerTreinoAtivo } from '../lib/treinoAtivo.ts';
@@ -17,7 +17,7 @@ export default function Inicio() {
 
   useEffect(() => {
     if (!perfil || !plano) return;
-    ultimoTreinoFeito(perfil).then((ult) => {
+    ultimoTreinoFeito().then((ult) => {
       const i = plano.treinos.findIndex((t) => t.codigo === ult);
       setProximo(plano.treinos[(i + 1) % plano.treinos.length]?.codigo ?? plano.treinos[0]?.codigo);
     });

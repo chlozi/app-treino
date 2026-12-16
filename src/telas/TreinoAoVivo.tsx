@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { aplicarFeedback } from '../../supabase/functions/_shared/adaptar.ts';
-import { POR_ID } from '../../supabase/functions/_shared/biblioteca.ts';
-import type { Feedback, Plano } from '../../supabase/functions/_shared/types.ts';
+import { aplicarFeedback } from '../dominio/adaptar.ts';
+import { POR_ID } from '../dominio/biblioteca.ts';
+import type { Feedback, Plano } from '../dominio/types.ts';
 import { useApp } from '../lib/contexto.tsx';
 import { atualizarSessao, registrarFeedbackExercicio, registrarSerie, salvarPlano } from '../lib/dados.ts';
 import { gravarTreinoAtivo, lerTreinoAtivo, type TreinoAtivo } from '../lib/treinoAtivo.ts';
