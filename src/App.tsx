@@ -1,6 +1,7 @@
 import { HashRouter, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { ProvedorApp, useApp } from './lib/contexto.tsx';
 import Entrar from './telas/Entrar.tsx';
+import { semConexao } from './lib/dados.ts';
 import Questionario from './telas/Questionario.tsx';
 import Inicio from './telas/Inicio.tsx';
 import CheckIn from './telas/CheckIn.tsx';
@@ -14,6 +15,15 @@ function Rotas() {
   const { carregando, perfil, plano } = useApp();
   const { pathname } = useLocation();
   if (carregando) return <div className="carregando">Carregando…</div>;
+  if (semConexao) {
+    return (
+      <div className="carregando">
+        <h2>Sem conexão com o app</h2>
+        <p className="sub">Confere a internet e tenta de novo.</p>
+        <button className="botao" onClick={() => location.reload()}>Tentar de novo</button>
+      </div>
+    );
+  }
   if (!perfil || !perfil.nome) return <Entrar />;
   if (!plano && pathname !== '/questionario') return <Navigate to="/questionario" replace />;
 

@@ -103,14 +103,28 @@ async function api<T>(metodo: string, caminho: string, corpo?: unknown): Promise
   return dados;
 }
 
+/** O app publicado de verdade nunca cai em modo demonstração por causa de uma falha de rede. */
+export let semConexao = false;
+
 /** Descobre se a API existe. Chamar uma vez ao abrir o app. */
 export async function detectarServidor(): Promise<void> {
-  try {
-    const r = await fetch(BASE + 'saude', { cache: 'no-store' });
-    modoDemo = !(r.ok && (r.headers.get('content-type') ?? '').includes('json'));
-  } catch {
-    modoDemo = true;
+  // Modo demonstração só em endereços sem servidor (GitHub Pages) ou pedindo ?demo.
+  const demoPermitido = location.hostname.endsWith('github.io') || new URLSearchParams(location.search).has('demo');
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    try {
+      const r = await fetch(BASE + 'saude', { cache: 'no-store' });
+      if (r.ok && (r.headers.get('content-type') ?? '').includes('json')) {
+        modoDemo = false;
+        semConexao = false;
+        return;
+      }
+    } catch {
+      // tenta de novo
+    }
+    await new Promise((ok) => setTimeout(ok, 1500));
   }
+  modoDemo = demoPermitido;
+  semConexao = !demoPermitido;
 }
 
 // ---------------------------------------------------------------------------
