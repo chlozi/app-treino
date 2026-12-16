@@ -4,7 +4,8 @@ import { ajustarDepoisDoTreino, type Sensacao } from '../dominio/adaptar.ts';
 import { POR_ID } from '../dominio/biblioteca.ts';
 import type { Feedback } from '../dominio/types.ts';
 import { useApp } from '../lib/contexto.tsx';
-import { atualizarSessao, registrarFeedbackExercicio, registrarFimDeTreino, registrarSerie, salvarPlano } from '../lib/dados.ts';
+import VideoExercicio from '../componentes/VideoExercicio.tsx';
+import { listarVideos, atualizarSessao, registrarFeedbackExercicio, registrarFimDeTreino, registrarSerie, salvarPlano } from '../lib/dados.ts';
 import { gravarTreinoAtivo, lerTreinoAtivo, type TreinoAtivo } from '../lib/treinoAtivo.ts';
 
 const FEEDBACKS: { valor: Feedback; rotulo: string }[] = [
@@ -37,6 +38,11 @@ export default function TreinoAoVivo() {
   const [doresHoje, setDoresHoje] = useState<string[]>([]);
   const [comentario, setComentario] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const [videos, setVideos] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    listarVideos().then(setVideos);
+  }, []);
   const atualRef = useRef(-1);
 
   useEffect(() => {
@@ -226,11 +232,7 @@ export default function TreinoAoVivo() {
 
               {expandido && (
                 <div className="exercicio-corpo">
-                  {e.video ? (
-                    <iframe className="video" src={`https://www.youtube-nocookie.com/embed/${e.video}?rel=0&modestbranding=1`} title={e.nome} allow="encrypted-media" allowFullScreen />
-                  ) : (
-                    <div className="video vazio">Vídeo em breve</div>
-                  )}
+                  <VideoExercicio e={e} youtubeId={videos[e.id]} aoMudar={(v) => setVideos((x) => { const n = { ...x }; if (v) n[e.id] = v; else delete n[e.id]; return n; })} />
                   <p className="dica">{e.dica}</p>
                   {it.porQue && <p className="porque">Por que pra você: {it.porQue}</p>}
 

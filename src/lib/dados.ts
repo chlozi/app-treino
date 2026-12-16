@@ -281,6 +281,67 @@ export async function registrarFeedbackExercicio(treinoId: string, exercicioId: 
   await api('POST', 'feedback-exercicio', { treinoId, exercicioId, feedback }).catch(() => {});
 }
 
+// ---------------------------------------------------------------------------
+// Vídeos dos exercícios (escolhidos pelo grupo)
+
+export async function listarVideos(): Promise<Record<string, string>> {
+  if (modoDemo) return local.ler<Record<string, string>>('videos', {});
+  try {
+    const { videos } = await api<{ videos: Record<string, string> }>('GET', 'videos');
+    local.gravar('videos', videos);
+    return videos;
+  } catch {
+    return local.ler<Record<string, string>>('videos', {});
+  }
+}
+
+export async function salvarVideo(exercicioId: string, link: string): Promise<string> {
+  if (modoDemo) {
+    const { idDoYoutube } = await import('../dominio/video.ts');
+    const youtubeId = idDoYoutube(link);
+    if (!youtubeId) throw new Error('Cole um link do YouTube (ex.: youtube.com/watch?v=... ou youtu.be/...).');
+    local.gravar('videos', { ...local.ler<Record<string, string>>('videos', {}), [exercicioId]: youtubeId });
+    return youtubeId;
+  }
+  return (await api<{ youtubeId: string }>('PUT', `videos/${encodeURIComponent(exercicioId)}`, { link })).youtubeId;
+}
+
+export async function removerVideo(exercicioId: string) {
+  if (modoDemo) {
+    const v = local.ler<Record<string, string>>('videos', {});
+    delete v[exercicioId];
+    return local.gravar('videos', v);
+  }
+  await api('DELETE', `videos/${encodeURIComponent(exercicioId)}`);
+}
+
+// ---------------------------------------------------------------------------
+// Oura
+
+export async function estadoOura(): Promise<{ disponivel: boolean; conectado: boolean }> {
+  if (modoDemo) return { disponivel: false, conectado: false };
+  return api('GET', 'oura');
+}
+
+/** Leva para o site do Oura para autorizar. Volta sozinho para Meu plano. */
+export async function conectarOura() {
+  const { link } = await api<{ link: string }>('POST', 'oura');
+  location.href = link;
+}
+
+export async function desconectarOura() {
+  await api('DELETE', 'oura');
+}
+
+export async function prontidaoOura(): Promise<{ score: number; dia: string } | null> {
+  if (modoDemo) return null;
+  try {
+    return (await api<{ prontidao: { score: number; dia: string } | null }>('GET', 'oura/prontidao')).prontidao;
+  } catch {
+    return null;
+  }
+}
+
 /** Fechamento do treino. No modo demonstração, a dor nova entra nas respostas do aparelho. */
 export async function registrarFimDeTreino(treinoId: string, fim: FimDeTreino, respostasNovas: Respostas) {
   if (modoDemo) return local.gravar('respostas', respostasNovas);

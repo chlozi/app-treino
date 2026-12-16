@@ -5,7 +5,7 @@ import { POR_ID } from '../dominio/biblioteca.ts';
 import { LOCAIS } from '../dominio/perguntas.ts';
 import type { CheckIn as TipoCheckIn, Local } from '../dominio/types.ts';
 import { useApp } from '../lib/contexto.tsx';
-import { iniciarSessao, ultimaMenstruacao } from '../lib/dados.ts';
+import { iniciarSessao, prontidaoOura, ultimaMenstruacao } from '../lib/dados.ts';
 import { gravarTreinoAtivo } from '../lib/treinoAtivo.ts';
 
 const TEMPOS = [20, 30, 45, 60, 75];
@@ -19,12 +19,21 @@ export default function CheckIn() {
   const [minutos, setMinutos] = useState(respostas?.minutos ?? 45);
   const [energia, setEnergia] = useState<TipoCheckIn['energia']>('normal');
   const [oura, setOura] = useState('');
+  const [ouraAutomatico, setOuraAutomatico] = useState(false);
   const [dia, setDia] = useState<number | null>(null);
   const [ocupado, setOcupado] = useState(false);
 
   useEffect(() => {
     if (respostas?.acompanharCiclo) ultimaMenstruacao().then((d) => setDia(diaDoCiclo(d)));
   }, [respostas]);
+
+  useEffect(() => {
+    prontidaoOura().then((p) => {
+      if (!p) return;
+      setOura(String(p.score));
+      setOuraAutomatico(true);
+    });
+  }, []);
 
   const doDia = useMemo(() => {
     if (!treino || !respostas) return null;
@@ -75,9 +84,9 @@ export default function CheckIn() {
         ))}
       </div>
 
-      {respostas?.oura && (
+      {(respostas?.oura || ouraAutomatico) && (
         <>
-          <h3>Prontidão do Oura hoje (opcional)</h3>
+          <h3>Prontidão do Oura hoje {ouraAutomatico ? '(veio do seu Oura)' : '(opcional)'}</h3>
           <input inputMode="numeric" value={oura} onChange={(e) => setOura(e.target.value.replace(/\D/g, '').slice(0, 3))} placeholder="Ex.: 82" />
         </>
       )}

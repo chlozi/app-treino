@@ -120,3 +120,15 @@ describe('fechamento do treino', () => {
     expect(ok.notas[0]).toContain('Tudo no ponto');
   });
 });
+
+describe('links do YouTube', () => {
+  it('extrai o ID de vários formatos e recusa o resto', async () => {
+    const { idDoYoutube } = await import('../dominio/video.ts');
+    expect(idDoYoutube('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10')).toBe('dQw4w9WgXcQ');
+    expect(idDoYoutube('https://youtu.be/dQw4w9WgXcQ?si=abc')).toBe('dQw4w9WgXcQ');
+    expect(idDoYoutube('youtube.com/shorts/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
+    expect(idDoYoutube('https://m.youtube.com/watch?v=dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
+    expect(idDoYoutube('https://vimeo.com/123')).toBeNull();
+    expect(idDoYoutube('qualquer coisa')).toBeNull();
+  });
+});

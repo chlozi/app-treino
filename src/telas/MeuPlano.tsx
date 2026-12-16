@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { diaDoCiclo, faseDoCiclo } from '../dominio/adaptar.ts';
 import { POR_ID } from '../dominio/biblioteca.ts';
 import AtualizarPlano from '../componentes/AtualizarPlano.tsx';
 import InstalarApp from '../componentes/InstalarApp.tsx';
 import { useApp } from '../lib/contexto.tsx';
-import { apagarMinhaConta, registrarMenstruacao, sair, ultimaMenstruacao } from '../lib/dados.ts';
+import { apagarMinhaConta, conectarOura, desconectarOura, estadoOura, registrarMenstruacao, sair, ultimaMenstruacao } from '../lib/dados.ts';
 
 const FASES = { menstruacao: 'Menstruação', folicular: 'Fase folicular', ovulacao: 'Ovulação', lutea: 'Fase lútea' };
 
@@ -85,9 +85,7 @@ export default function MeuPlano() {
         )}
         <p className="nota">Seus dados de ciclo só você vê. As amigas nunca veem.</p>
       </div>
-      <div className="cartao">
-        <p><b>Oura</b> · conexão automática em breve. Por enquanto, dá pra digitar a prontidão no check-in do treino.</p>
-      </div>
+      <CartaoOura />
 
       <h3>O app</h3>
       <InstalarApp />
@@ -99,6 +97,59 @@ export default function MeuPlano() {
       {perfil?.usuario && <p className="nota centralizado">Você entra como <b>{perfil.usuario}</b>{perfil.grupoNome ? ` no grupo ${perfil.grupoNome}` : ''}.</p>}
       <button className="link" onClick={async () => { await sair(); await recarregar(); }}>Sair</button>
       <button className="link perigo" onClick={apagar}>Apagar minha conta e meus dados</button>
+    </div>
+  );
+}
+
+function CartaoOura() {
+  const { search } = useLocation();
+  const resultado = new URLSearchParams(search).get('oura');
+  const [estado, setEstado] = useState<{ disponivel: boolean; conectado: boolean } | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState('');
+
+  useEffect(() => {
+    estadoOura().then(setEstado).catch(() => setEstado({ disponivel: false, conectado: false }));
+  }, []);
+
+  async function conectar() {
+    setOcupado(true);
+    setErro('');
+    try {
+      await conectarOura();
+    } catch {
+      setErro('Não deu pra abrir o Oura agora. Tenta de novo daqui a pouco.');
+      setOcupado(false);
+    }
+  }
+
+  async function desconectar() {
+    setOcupado(true);
+    await desconectarOura().catch(() => {});
+    setEstado((e) => (e ? { ...e, conectado: false } : e));
+    setOcupado(false);
+  }
+
+  if (!estado) return null;
+  if (!estado.disponivel) {
+    return (
+      <div className="cartao">
+        <p><b>Oura</b> · a conexão automática ainda não foi ligada. Por enquanto, dá pra digitar a prontidão no check-in do treino.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="cartao">
+      <p><b>Oura</b> · {estado.conectado ? 'conectado. A prontidão de hoje entra sozinha no check-in.' : 'conecta pra prontidão de hoje entrar sozinha no check-in.'}</p>
+      {resultado === 'ok' && estado.conectado && <p className="nota">Pronto, Oura conectado.</p>}
+      {resultado === 'erro' && !estado.conectado && <p className="nota">A conexão com o Oura não terminou. Tenta de novo.</p>}
+      {erro && <p className="nota">{erro}</p>}
+      {estado.conectado ? (
+        <button className="link" disabled={ocupado} onClick={desconectar}>Desconectar o Oura</button>
+      ) : (
+        <button className="botao" disabled={ocupado} onClick={conectar}>Conectar o Oura</button>
+      )}
+      <p className="nota">O app só lê a pontuação de prontidão. As amigas nunca veem.</p>
     </div>
   );
 }

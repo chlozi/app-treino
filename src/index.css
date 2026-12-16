@@ -195,3 +195,9 @@ label { font-size: 14px; font-weight: 600; display: block; }
 .aviso-versao button { background: var(--lima); color: var(--escuro); font-weight: 700; padding: 8px 14px; border-radius: 10px; }
 .atualizar-plano.discreto { text-align: center; }
 .atualizar-plano.discreto .link { padding: 4px; }
+
+/* Vídeos */
+.video.vazio { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #fff; text-decoration: none; font-weight: 600; }
+.video.vazio .play { width: 52px; height: 52px; border-radius: 50%; background: var(--lima); color: var(--escuro); display: grid; place-content: center; font-size: 20px; }
+.link.pequeno { font-size: 13px; padding: 8px; font-weight: 600; }
+.video-editar input { margin-bottom: 4px; }

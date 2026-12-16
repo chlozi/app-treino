@@ -3,13 +3,18 @@
 // o grupo vê apenas treinos (quem está treinando), forças e feedback do app.
 import type { Feedback, Plano, Respostas } from '../src/dominio/types.ts';
 import { planoPorRegras } from '../src/dominio/planejador.ts';
+import { POR_ID } from '../src/dominio/biblioteca.ts';
+import { idDoYoutube } from '../src/dominio/video.ts';
 import { planoComIA, respostaDaCoach } from './ia.ts';
 import { aleatorio, codigoLegivel, hashSenha, iguais, sha256 } from './seguranca.ts';
+import * as oura from './oura.ts';
 
 export interface Env {
   DB: D1Database;
   /** IA do Cloudflare (Workers AI). */
   AI?: Ai;
+  OURA_CLIENT_ID?: string;
+  OURA_CLIENT_SECRET?: string;
   LIMITE_PLANOS_DIA?: string;
   LIMITE_PLANOS_MES?: string;
   LIMITE_COACH_DIA?: string;
@@ -246,8 +251,16 @@ async function gerarPlano(env: Env, eu: Eu, req: Request) {
     if (plano.geradoPor === 'regras') aviso = 'A IA não conseguiu montar agora, então o plano saiu pelas regras do app. Dá pra tentar de novo em Meu plano.';
   }
 
-  // Atualizar o plano não pode zerar o progresso: exercícios que continuam mantêm a carga que ela já usa.
+  // Sem IA agora e nada mudou nas respostas: mantém o plano que ela já tem em vez de trocar por um das regras.
   const anterior = await planoDe(env, eu);
+  if (anterior && plano.geradoPor === 'regras' && anterior.geradoPor === 'ia') {
+    const atuais = await respostasDe(env, eu);
+    if (atuais && JSON.stringify(atuais) === JSON.stringify(respostas)) {
+      return json({ plano: anterior, correcoes: [], aviso: (aviso ?? '').replace(/,? ?então (este|o plano) .*$/, '') + '. Seu plano atual continua igual.' });
+    }
+  }
+
+  // Atualizar o plano não pode zerar o progresso: exercícios que continuam mantêm a carga que ela já usa.
   if (anterior) {
     const cargas = new Map<string, number>();
     for (const t of anterior.treinos) for (const i of t.itens) if (i.cargaKg > 0) cargas.set(i.exercicioId, Math.max(cargas.get(i.exercicioId) ?? 0, i.cargaKg));
@@ -342,6 +355,53 @@ const rotas: Record<string, Rota> = {
       const atualizadas = { ...r, dores: [...r.dores.filter((d) => d !== 'Nenhum lugar'), ...novas] };
       await env.DB.prepare('UPDATE respostas SET dados = ?, atualizado_em = ? WHERE user_id = ?').bind(JSON.stringify(atualizadas), agora(), eu.id).run();
     }
+    return json({ ok: true });
+  },
+
+  // Vídeos dos exercícios: qualquer uma do grupo escolhe, todas veem.
+  'GET videos': async (env, eu) => {
+    if (!eu.grupoId) return json({ videos: {} });
+    const { results } = await env.DB.prepare('SELECT exercicio_id, youtube_id FROM videos WHERE grupo_id = ?').bind(eu.grupoId).all<{ exercicio_id: string; youtube_id: string }>();
+    return json({ videos: Object.fromEntries(results.map((v) => [v.exercicio_id, v.youtube_id])) });
+  },
+
+  'PUT videos': async (env, eu, req, [exercicioId]) => {
+    if (!eu.grupoId) throw new Erro(400, 'Entre no grupo primeiro.');
+    if (!POR_ID[exercicioId]) throw new Erro(400, 'Exercício não encontrado.');
+    const { link } = (await req.json()) as { link: string };
+    const youtubeId = idDoYoutube(String(link ?? ''));
+    if (!youtubeId) throw new Erro(400, 'Cole um link do YouTube (ex.: youtube.com/watch?v=... ou youtu.be/...).');
+    await env.DB.prepare(
+      'INSERT INTO videos (grupo_id, exercicio_id, youtube_id, user_id) VALUES (?, ?, ?, ?) ON CONFLICT (grupo_id, exercicio_id) DO UPDATE SET youtube_id = excluded.youtube_id, user_id = excluded.user_id, criado_em = excluded.criado_em',
+    ).bind(eu.grupoId, exercicioId, youtubeId, eu.id).run();
+    return json({ youtubeId });
+  },
+
+  'DELETE videos': async (env, eu, _req, [exercicioId]) => {
+    await env.DB.prepare('DELETE FROM videos WHERE grupo_id = ? AND exercicio_id = ?').bind(eu.grupoId, exercicioId).run();
+    return json({ ok: true });
+  },
+
+  // Oura: estado da conexão, link para conectar, prontidão do dia e desconectar.
+  'GET oura': async (env, eu, _req, [acao]) => {
+    if (acao === 'prontidao') {
+      try {
+        return json({ prontidao: await oura.prontidao(env, eu.id) });
+      } catch (e) {
+        console.error('oura prontidao', e);
+        return json({ prontidao: null });
+      }
+    }
+    return json({ disponivel: oura.ouraDisponivel(env), conectado: await oura.conectado(env, eu.id) });
+  },
+
+  'POST oura': async (env, eu, req) => {
+    if (!oura.ouraDisponivel(env)) throw new Erro(400, 'A conexão com o Oura ainda não foi configurada no app.');
+    return json({ link: await oura.linkDeConexao(env, eu.id, req) });
+  },
+
+  'DELETE oura': async (env, eu) => {
+    await oura.desconectar(env, eu.id);
     return json({ ok: true });
   },
 
@@ -505,6 +565,7 @@ export async function atender(req: Request, env: Env): Promise<Response> {
       const g = await env.DB.prepare('SELECT 1 FROM grupos LIMIT 1').first();
       return json({ temGrupo: !!g });
     }
+    if (req.method === 'GET' && recurso === 'oura' && params[0] === 'retorno') return await oura.retorno(env, req);
     if (req.method === 'POST' && recurso === 'cadastro') return await cadastro(env, req);
     if (req.method === 'POST' && recurso === 'entrar') return await entrar(env, req);
     if (req.method === 'POST' && recurso === 'nova-senha') return await novaSenha(env, req);

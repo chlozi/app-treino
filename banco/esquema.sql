@@ -144,3 +144,28 @@ CREATE TABLE IF NOT EXISTS feedback_treino (
   comentario TEXT NOT NULL DEFAULT '',
   criado_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+-- Vídeos dos exercícios escolhidos pelo grupo (link do YouTube). Vale para todas do grupo.
+CREATE TABLE IF NOT EXISTS videos (
+  grupo_id TEXT NOT NULL REFERENCES grupos (id) ON DELETE CASCADE,
+  exercicio_id TEXT NOT NULL,
+  youtube_id TEXT NOT NULL,
+  user_id TEXT REFERENCES usuarias (id) ON DELETE SET NULL,
+  criado_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (grupo_id, exercicio_id)
+);
+
+-- Conexão com o Oura (OAuth). Os tokens só o servidor lê; nunca vão para o app.
+CREATE TABLE IF NOT EXISTS oura_tokens (
+  user_id TEXT PRIMARY KEY REFERENCES usuarias (id) ON DELETE CASCADE,
+  access_token TEXT NOT NULL,
+  refresh_token TEXT,
+  expira_em TEXT NOT NULL,
+  conectado_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS oura_estados (
+  estado TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES usuarias (id) ON DELETE CASCADE,
+  criado_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
