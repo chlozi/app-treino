@@ -7,7 +7,8 @@ interface Estado {
   perfil: Perfil | null;
   respostas: Respostas | null;
   plano: Plano | null;
-  recarregar: () => Promise<void>;
+  /** abrindo = true ao abrir o app ou entrar na conta: quem já tem plano vai para o Início. */
+  recarregar: (abrindo?: boolean) => Promise<void>;
   setPlano: (p: Plano) => void;
 }
 
@@ -19,8 +20,9 @@ export function ProvedorApp({ children }: { children: ReactNode }) {
   const [respostas, setRespostas] = useState<Respostas | null>(null);
   const [plano, setPlano] = useState<Plano | null>(null);
 
-  const recarregar = useCallback(async () => {
+  const recarregar = useCallback(async (abrindo = false) => {
     const tudo = await carregarTudo();
+    if (abrindo && tudo.plano && location.hash.startsWith('#/questionario')) location.hash = '#/';
     setPerfil(tudo.perfil);
     setRespostas(tudo.respostas);
     setPlano(tudo.plano);
@@ -28,7 +30,7 @@ export function ProvedorApp({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    detectarServidor().then(recarregar);
+    detectarServidor().then(() => recarregar(true));
   }, [recarregar]);
 
   return <Ctx.Provider value={{ carregando, perfil, respostas, plano, recarregar, setPlano }}>{children}</Ctx.Provider>;

@@ -58,7 +58,7 @@ Sua tarefa é personalizar, sem desmontar o rascunho:
 2. "comoMontei": 3 a 5 frases curtas explicando as escolhas do plano para ela.
 3. "trocas": no máximo 6 trocas de um exercício do rascunho ("sai") por outro da biblioteca ("entra") quando isso combinar mais com a história dela (gostos, esportes, lesões). Troque só dentro do mesmo bloco e do mesmo grupo muscular, e só por exercícios com proibidoParaEla=false que dê para fazer nos locais dela. Se o rascunho já está bom, mande poucas ou nenhuma troca.
 4. "porQue": uma frase curta para cada exercício de força e core do plano final, dizendo por que ele está ali para ela.
-Escreva em português do Brasil, frases completas, tom próximo e claro, sem jargão. Use só ids da biblioteca. Você não é médica: não faça diagnóstico.`;
+Escreva em português do Brasil correto (verbos no tempo certo, ex.: "você operou"), frases completas, tom próximo e claro, sem jargão. Use só ids da biblioteca. Você não é médica: não faça diagnóstico.`;
 
 interface RespostaIA {
   entendimento?: unknown;
@@ -93,9 +93,11 @@ export function aplicarPersonalizacao(r: Respostas, bruto: RespostaIA): { plano:
       if (pos < 0 || treino.itens.some((i) => i.exercicioId === entra.id)) continue;
       const it = treino.itens[pos];
       const alvo = entra.tipo === sai.tipo ? it.alvo : entra.tipo === 'tempo' ? 40 : 12;
-      treino.itens[pos] = { ...it, exercicioId: entra.id, alvo, cargaKg: entra.cargaInicial };
+      const motivo = String(t?.motivo ?? '').trim().replace(/^[,;.\s-]+/, '');
+      // A explicação do exercício antigo não serve mais: usa o motivo da troca até a IA mandar outra.
+      const porQueTroca = motivo.length > 8 ? motivo[0].toUpperCase() + motivo.slice(1) : `Escolhido no lugar de ${sai.nome} pensando em você.`;
+      treino.itens[pos] = { ...it, exercicioId: entra.id, alvo, cargaKg: entra.cargaInicial, porQue: porQueTroca };
       trocasFeitas++;
-      const motivo = String(t?.motivo ?? '').trim();
       notas.push(`Treino ${treino.codigo}: ${sai.nome} → ${entra.nome}${motivo ? ` (${motivo})` : ''}.`);
       break;
     }

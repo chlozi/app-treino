@@ -158,7 +158,7 @@ export function montarTreino(codigo: string, nome: string, tipo: TipoDia, c: Ctx
 
   // Core.
   const core = c.cuidados.includes('pos_parto') ? 'core_resp' : c.cuidados.includes('lombar') ? 'core_anti_ext' : 'core_anti_rot';
-  add(escolher(core, c, usados) ?? escolher('core_resp', c, usados), { series: curto ? 2 : 3, alvo: core === 'core_resp' ? 8 : 10, descansoSeg: 30, cargaKg: 0 });
+  add(escolher(core, c, usados) ?? escolher('core_resp', c, usados), { series: curto ? 2 : 3, alvo: core === 'core_resp' ? 8 : 10, descansoSeg: 30 });
 
   // Desaquecimento.
   add(escolher('volta_calma', c, usados), { series: 1, alvo: 120, descansoSeg: 0, cargaKg: 0 });

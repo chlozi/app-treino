@@ -29,7 +29,7 @@ export default function Entrar() {
     setMsg('');
     try {
       await f();
-      await recarregar();
+      await recarregar(true);
     } catch (err) {
       setMsg((err as Error).message);
     }
