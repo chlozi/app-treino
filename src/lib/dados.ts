@@ -210,6 +210,11 @@ export async function apagarConvite(codigo: string) {
 export async function gerarPlano(respostas: Respostas): Promise<{ plano: Plano; correcoes: string[]; aviso?: string | null }> {
   if (modoDemo) {
     const plano = planoPorRegras(respostas);
+    const anterior = local.ler<Plano | null>('plano', null);
+    if (anterior) {
+      const cargas = new Map(anterior.treinos.flatMap((t) => t.itens).filter((i) => i.cargaKg > 0).map((i) => [i.exercicioId, i.cargaKg]));
+      for (const t of plano.treinos) for (const i of t.itens) if (cargas.has(i.exercicioId)) i.cargaKg = cargas.get(i.exercicioId)!;
+    }
     local.gravar('respostas', respostas);
     local.gravar('plano', plano);
     return { plano, correcoes: [] };

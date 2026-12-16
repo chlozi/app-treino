@@ -2,6 +2,7 @@ import { HashRouter, Navigate, NavLink, Route, Routes, useLocation } from 'react
 import { ProvedorApp, useApp } from './lib/contexto.tsx';
 import Entrar from './telas/Entrar.tsx';
 import { semConexao } from './lib/dados.ts';
+import AvisoVersao from './componentes/AvisoVersao.tsx';
 import Questionario from './telas/Questionario.tsx';
 import Inicio from './telas/Inicio.tsx';
 import CheckIn from './telas/CheckIn.tsx';
@@ -58,6 +59,7 @@ function Rotas() {
 export default function App() {
   return (
     <ProvedorApp>
+      <AvisoVersao />
       <HashRouter>
         <Rotas />
       </HashRouter>

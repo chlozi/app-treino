@@ -28,7 +28,7 @@ export default function Coach() {
   }
 
   return (
-    <div className="coach">
+    <div className="tela-coach">
       <h1>Coach IA</h1>
       <p className="sub">Ela conhece seu plano, seu histórico e seu ciclo. Não substitui médica nem fisioterapeuta.</p>
       <div className="conversa">
@@ -37,7 +37,7 @@ export default function Coach() {
             {SUGESTOES.map((s) => <button key={s} className="chip" onClick={() => enviar(s)}>{s}</button>)}
           </div>
         )}
-        {msgs.map((m, i) => <div key={i} className={`balao ${m.papel}`}>{m.texto}</div>)}
+        {msgs.map((m, i) => <div key={i} className={`balao ${m.papel}`}>{m.texto.trim()}</div>)}
         {pensando && <div className="balao coach pensando">…</div>}
         <div ref={fim} />
       </div>

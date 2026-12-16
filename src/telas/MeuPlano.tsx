@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { diaDoCiclo, faseDoCiclo } from '../dominio/adaptar.ts';
 import { POR_ID } from '../dominio/biblioteca.ts';
+import AtualizarPlano from '../componentes/AtualizarPlano.tsx';
 import InstalarApp from '../componentes/InstalarApp.tsx';
 import { useApp } from '../lib/contexto.tsx';
 import { apagarMinhaConta, registrarMenstruacao, sair, ultimaMenstruacao } from '../lib/dados.ts';
@@ -69,7 +70,9 @@ export default function MeuPlano() {
           )}
         </div>
       ))}
-      <button className="botao secundario" onClick={() => nav('/questionario')}>Refazer o questionário</button>
+      <AtualizarPlano />
+      <button className="botao secundario" onClick={() => nav('/questionario')}>Mudar minhas respostas</button>
+      <p className="nota">Suas respostas antigas já vêm marcadas: é só trocar o que mudou.</p>
 
       <h3>Ciclo e conexões</h3>
       <div className="cartao">

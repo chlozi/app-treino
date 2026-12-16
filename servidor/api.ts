@@ -246,6 +246,14 @@ async function gerarPlano(env: Env, eu: Eu, req: Request) {
     if (plano.geradoPor === 'regras') aviso = 'A IA não conseguiu montar agora, então o plano saiu pelas regras do app. Dá pra tentar de novo em Meu plano.';
   }
 
+  // Atualizar o plano não pode zerar o progresso: exercícios que continuam mantêm a carga que ela já usa.
+  const anterior = await planoDe(env, eu);
+  if (anterior) {
+    const cargas = new Map<string, number>();
+    for (const t of anterior.treinos) for (const i of t.itens) if (i.cargaKg > 0) cargas.set(i.exercicioId, Math.max(cargas.get(i.exercicioId) ?? 0, i.cargaKg));
+    for (const t of plano.treinos) for (const i of t.itens) if (cargas.has(i.exercicioId)) i.cargaKg = cargas.get(i.exercicioId)!;
+  }
+
   await env.DB.batch([
     env.DB.prepare(
       'INSERT INTO respostas (user_id, dados, atualizado_em) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET dados = excluded.dados, atualizado_em = excluded.atualizado_em',

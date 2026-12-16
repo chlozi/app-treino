@@ -149,7 +149,7 @@ label { font-size: 14px; font-weight: 600; display: block; }
 .codigo { color: var(--primaria); letter-spacing: 0.1em; }
 
 /* Coach */
-.coach { display: flex; flex-direction: column; min-height: calc(100dvh - 140px); }
+.tela-coach { display: flex; flex-direction: column; min-height: calc(100dvh - 140px); }
 .conversa { flex: 1; display: flex; flex-direction: column; gap: 8px; }
 .balao { max-width: 85%; padding: 10px 14px; border-radius: 16px; line-height: 1.45; white-space: pre-wrap; }
 .balao.eu { align-self: flex-end; background: var(--primaria); color: #fff; border-bottom-right-radius: 4px; }
@@ -184,3 +184,14 @@ label { font-size: 14px; font-weight: 600; display: block; }
 .passos li { margin: 10px 0; }
 .icone-compartilhar { display: inline-block; border: 1.5px solid var(--primaria); color: var(--primaria); border-radius: 6px; padding: 0 5px; font-size: 13px; }
 .aviso { background: #fff7e0; border-radius: 10px; padding: 10px 12px; font-size: 14px; margin: 12px 0 0; }
+
+/* Aviso de versão nova e atualizar plano */
+.aviso-versao {
+  position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; max-width: 496px; margin: 0 auto; z-index: 20;
+  background: var(--escuro); color: #fff; border-radius: 14px; padding: 10px 12px 10px 16px; display: flex; align-items: center; gap: 10px;
+  box-shadow: 0 10px 30px #1a1b4b44; font-size: 14px;
+}
+.aviso-versao span { flex: 1; }
+.aviso-versao button { background: var(--lima); color: var(--escuro); font-weight: 700; padding: 8px 14px; border-radius: 10px; }
+.atualizar-plano.discreto { text-align: center; }
+.atualizar-plano.discreto .link { padding: 4px; }

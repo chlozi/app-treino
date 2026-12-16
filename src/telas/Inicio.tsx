@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { diaDoCiclo, faseDoCiclo } from '../dominio/adaptar.ts';
+import AtualizarPlano from '../componentes/AtualizarPlano.tsx';
 import InstalarApp from '../componentes/InstalarApp.tsx';
 import { useApp } from '../lib/contexto.tsx';
 import { ouvirGrupo, sessoesDoGrupo, ultimaMenstruacao, ultimoTreinoFeito, type Sessao } from '../lib/dados.ts';
@@ -58,6 +59,7 @@ export default function Inicio() {
         <button className="botao claro" onClick={() => nav(`/checkin/${treino.codigo}`)}>Treinar agora</button>
       </div>
 
+      <AtualizarPlano discreto />
       <InstalarApp compacto />
 
       <h3>Outros treinos da rotina</h3>
