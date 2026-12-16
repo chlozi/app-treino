@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { diaDoCiclo, faseDoCiclo } from '../dominio/adaptar.ts';
 import { POR_ID } from '../dominio/biblioteca.ts';
+import InstalarApp from '../componentes/InstalarApp.tsx';
 import { useApp } from '../lib/contexto.tsx';
 import { apagarMinhaConta, registrarMenstruacao, sair, ultimaMenstruacao } from '../lib/dados.ts';
 
@@ -86,6 +87,7 @@ export default function MeuPlano() {
       </div>
 
       <h3>O app</h3>
+      <InstalarApp />
       <Link className="cartao linha" to="/feedback">
         <span className="letra">💬</span>
         <span><b>Dar feedback do app</b><small>Ideias, coisas que deram errado, o que vocês amaram</small></span>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { diaDoCiclo, faseDoCiclo } from '../dominio/adaptar.ts';
+import InstalarApp from '../componentes/InstalarApp.tsx';
 import { useApp } from '../lib/contexto.tsx';
 import { ouvirGrupo, sessoesDoGrupo, ultimaMenstruacao, ultimoTreinoFeito, type Sessao } from '../lib/dados.ts';
 import { lerTreinoAtivo } from '../lib/treinoAtivo.ts';
@@ -56,6 +57,8 @@ export default function Inicio() {
         {fase && <p className="ciclo">Dia {diaCiclo} do ciclo · {FASES[fase]}</p>}
         <button className="botao claro" onClick={() => nav(`/checkin/${treino.codigo}`)}>Treinar agora</button>
       </div>
+
+      <InstalarApp compacto />
 
       <h3>Outros treinos da rotina</h3>
       <div className="lista-treinos">

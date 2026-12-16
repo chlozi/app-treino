@@ -2,6 +2,7 @@
 // Sem a API (ex.: abrindo só os arquivos), o app roda em "modo demonstração":
 // salva só neste aparelho e monta o plano sem IA.
 import { planoPorRegras } from '../dominio/planejador.ts';
+import type { FimDeTreino } from '../dominio/adaptar.ts';
 import type { Feedback, Plano, Respostas } from '../dominio/types.ts';
 
 export let modoDemo = true;
@@ -109,7 +110,7 @@ export let semConexao = false;
 /** Descobre se a API existe. Chamar uma vez ao abrir o app. */
 export async function detectarServidor(): Promise<void> {
   // Modo demonstração só em endereços sem servidor (GitHub Pages) ou pedindo ?demo.
-  const demoPermitido = location.hostname.endsWith('github.io') || new URLSearchParams(location.search).has('demo');
+  const demoPermitido = location.hostname.endsWith('github.io') || ['localhost', '127.0.0.1'].includes(location.hostname) || new URLSearchParams(location.search).has('demo');
   for (let tentativa = 0; tentativa < 3; tentativa++) {
     try {
       const r = await fetch(BASE + 'saude', { cache: 'no-store' });
@@ -273,6 +274,12 @@ export async function registrarSerie(treinoId: string, exercicioId: string, seri
 export async function registrarFeedbackExercicio(treinoId: string, exercicioId: string, feedback: Feedback) {
   if (modoDemo) return;
   await api('POST', 'feedback-exercicio', { treinoId, exercicioId, feedback }).catch(() => {});
+}
+
+/** Fechamento do treino. No modo demonstração, a dor nova entra nas respostas do aparelho. */
+export async function registrarFimDeTreino(treinoId: string, fim: FimDeTreino, respostasNovas: Respostas) {
+  if (modoDemo) return local.gravar('respostas', respostasNovas);
+  await api('POST', 'fim-treino', { treinoId, ...fim });
 }
 
 /** Código do último treino concluído, para sugerir o próximo da rotina. */

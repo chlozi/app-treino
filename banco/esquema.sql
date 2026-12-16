@@ -134,3 +134,13 @@ CREATE TABLE IF NOT EXISTS tentativas (
   em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS tentativas_chave ON tentativas (chave, em);
+
+-- Feedback do fim de cada treino (privado). Ajusta o próximo treino e dá contexto para a coach.
+CREATE TABLE IF NOT EXISTS feedback_treino (
+  treino_id TEXT PRIMARY KEY REFERENCES treinos (id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES usuarias (id) ON DELETE CASCADE,
+  sensacao TEXT NOT NULL CHECK (sensacao IN ('leve', 'no_ponto', 'pesado')),
+  dores TEXT NOT NULL DEFAULT '[]',
+  comentario TEXT NOT NULL DEFAULT '',
+  criado_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);

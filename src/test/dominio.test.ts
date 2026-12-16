@@ -94,3 +94,25 @@ describe('adaptação do dia', () => {
     expect(aplicarFeedback(it0, 'facil', base).item.cargaKg).toBe(82.5);
   });
 });
+
+describe('fechamento do treino', () => {
+  it('sensação leve sobe carga, dor nova entra no histórico e troca exercícios inseguros', async () => {
+    const { ajustarDepoisDoTreino } = await import('../dominio/adaptar.ts');
+    const plano = planoPorRegras(base);
+    const a = plano.treinos[0];
+    const comCarga = a.itens.find((i) => i.cargaKg > 0)!;
+    const feitos = a.itens.map((i) => ({ exercicioId: i.exercicioId, cargaKg: i.cargaKg, feedback: null }));
+    const leve = ajustarDepoisDoTreino(plano, 'A', feitos, { sensacao: 'leve', dores: [], comentario: '' }, base);
+    expect(leve.plano.treinos[0].itens.find((i) => i.exercicioId === comCarga.exercicioId)!.cargaKg).toBe(comCarga.cargaKg + 2.5);
+    expect(leve.respostas).toBe(base);
+
+    const dor = ajustarDepoisDoTreino(plano, 'A', feitos, { sensacao: 'no_ponto', dores: ['Joelho'], comentario: 'doeu no agachamento' }, base);
+    expect(dor.respostas.dores).toEqual(['Joelho']);
+    const ids = dor.plano.treinos.flatMap((t) => t.itens.map((i) => i.exercicioId));
+    expect(ids).not.toContain('agachamento-livre');
+    expect(dor.notas.join(' ')).toContain('joelho');
+
+    const ok = ajustarDepoisDoTreino(plano, 'A', feitos, { sensacao: 'no_ponto', dores: [], comentario: '' }, base);
+    expect(ok.notas[0]).toContain('Tudo no ponto');
+  });
+});

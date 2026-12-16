@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PERGUNTAS, type Pergunta } from '../dominio/perguntas.ts';
 import type { Local, Plano, Respostas } from '../dominio/types.ts';
+import InstalarApp from '../componentes/InstalarApp.tsx';
 import { useApp } from '../lib/contexto.tsx';
 import { gerarPlano, modoDemo } from '../lib/dados.ts';
 
@@ -112,6 +113,7 @@ export default function Questionario() {
           {resultado.treinos.map((t) => <p key={t.codigo}><b>Treino {t.codigo}</b> · {t.nome} · {t.itens.length} exercícios</p>)}
         </div>
         {resultado.geradoPor === 'regras' && !modoDemo && <p className="nota">{aviso ?? 'A IA não respondeu agora, então montei pelas regras do app. Dá pra refazer depois em Meu plano.'}</p>}
+        {!modoDemo && <InstalarApp />}
         <button className="botao" onClick={() => nav('/')}>Começar</button>
       </div>
     );

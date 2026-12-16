@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { aplicarFeedback } from '../dominio/adaptar.ts';
+import { ajustarDepoisDoTreino, type Sensacao } from '../dominio/adaptar.ts';
 import { POR_ID } from '../dominio/biblioteca.ts';
-import type { Feedback, Plano } from '../dominio/types.ts';
+import type { Feedback } from '../dominio/types.ts';
 import { useApp } from '../lib/contexto.tsx';
-import { atualizarSessao, registrarFeedbackExercicio, registrarSerie, salvarPlano } from '../lib/dados.ts';
+import { atualizarSessao, registrarFeedbackExercicio, registrarFimDeTreino, registrarSerie, salvarPlano } from '../lib/dados.ts';
 import { gravarTreinoAtivo, lerTreinoAtivo, type TreinoAtivo } from '../lib/treinoAtivo.ts';
 
 const FEEDBACKS: { valor: Feedback; rotulo: string }[] = [
@@ -24,7 +24,7 @@ function vibrar() {
 }
 
 export default function TreinoAoVivo() {
-  const { plano, respostas, setPlano } = useApp();
+  const { plano, respostas, setPlano, recarregar } = useApp();
   const nav = useNavigate();
   const [t, setT] = useState<TreinoAtivo | null>(() => lerTreinoAtivo());
   const [agora, setAgora] = useState(Date.now());
@@ -32,6 +32,11 @@ export default function TreinoAoVivo() {
   const [cronometro, setCronometro] = useState<{ idx: number; ate: number } | null>(null);
   const [aberto, setAberto] = useState<number | null>(null);
   const [fim, setFim] = useState<string[] | null>(null);
+  const [fechando, setFechando] = useState(false);
+  const [sensacao, setSensacao] = useState<Sensacao | null>(null);
+  const [doresHoje, setDoresHoje] = useState<string[]>([]);
+  const [comentario, setComentario] = useState('');
+  const [salvando, setSalvando] = useState(false);
   const atualRef = useRef(-1);
 
   useEffect(() => {
@@ -83,6 +88,35 @@ export default function TreinoAoVivo() {
     );
   }
 
+  if (fechando && t) {
+    const lugares = ['Joelho', 'Lombar', 'Ombro', 'Quadril', 'Cotovelo', 'Punho', 'Pescoço', 'Tornozelo'];
+    return (
+      <div>
+        <button className="voltar" onClick={() => setFechando(false)}>‹ Voltar ao treino</button>
+        <h1>Como foi o treino?</h1>
+        <p className="sub">Leva 10 segundos e é assim que o próximo treino fica melhor pra você.</p>
+        <div className="opcoes">
+          {([['leve', 'Leve demais', 'Dava pra mais: aumento a carga'], ['no_ponto', 'No ponto', 'Cansou do jeito certo'], ['pesado', 'Pesado demais', 'Alivio no próximo']] as const).map(([v, rotulo, detalhe]) => (
+            <button key={v} className={sensacao === v ? 'opcao marcada' : 'opcao'} onClick={() => setSensacao(v)}>
+              <span>{rotulo}</span><small>{detalhe}</small>
+            </button>
+          ))}
+        </div>
+        <h3>Sentiu dor em algum lugar?</h3>
+        <div className="chips">
+          <button className={doresHoje.length === 0 ? 'chip marcado' : 'chip'} onClick={() => setDoresHoje([])}>Nenhum</button>
+          {lugares.map((l) => (
+            <button key={l} className={doresHoje.includes(l) ? 'chip marcado' : 'chip'}
+              onClick={() => setDoresHoje(doresHoje.includes(l) ? doresHoje.filter((x) => x !== l) : [...doresHoje, l])}>{l}</button>
+          ))}
+        </div>
+        <h3>Quer contar mais alguma coisa? (opcional)</h3>
+        <textarea rows={3} value={comentario} maxLength={1000} onChange={(e) => setComentario(e.target.value)} placeholder="Ex.: o búlgaro pegou no joelho, amei o treino de glúteo, faltou tempo pro core" />
+        <button className="botao" disabled={!sensacao || salvando} onClick={concluir}>Salvar e concluir</button>
+      </div>
+    );
+  }
+
   if (!t) {
     return (
       <div className="centro">
@@ -121,32 +155,32 @@ export default function TreinoAoVivo() {
     registrarFeedbackExercicio(t!.sessaoId, t!.itens[idx].exercicioId, fb);
   }
 
-  async function terminar(status: 'concluido' | 'abandonado') {
-    await atualizarSessao(t!.sessaoId, { status });
+  async function abandonar() {
+    await atualizarSessao(t!.sessaoId, { status: 'abandonado' });
     gravarTreinoAtivo(null);
-    if (status === 'abandonado') return nav('/');
+    nav('/');
+  }
 
-    // Leva o que aconteceu hoje para o plano: carga usada e feedback de cada exercício.
-    const notas: string[] = [];
+  /** Fecha o treino com o feedback do fim e leva tudo para o próximo treino. */
+  async function concluir() {
+    if (!sensacao) return;
+    setSalvando(true);
+    const fimDeTreino = { sensacao, dores: doresHoje, comentario: comentario.trim() };
+    let notas: string[] = ['Treino salvo.'];
     if (plano && respostas) {
-      const novo: Plano = structuredClone(plano);
-      const treino = novo.treinos.find((x) => x.codigo === t!.codigo);
-      t!.itens.forEach((it, i) => {
-        const pos = treino?.itens.findIndex((x) => x.exercicioId === it.exercicioId) ?? -1;
-        if (!treino || pos < 0) return;
-        let item = { ...treino.itens[pos], cargaKg: t!.cargas[i] };
-        const fb = t!.feedback[i];
-        if (fb && fb !== 'no_ponto') {
-          const r = aplicarFeedback(item, fb, respostas);
-          item = r.item;
-          notas.push(r.nota);
-        }
-        treino.itens[pos] = item;
-      });
-      setPlano(novo);
-      await salvarPlano(novo);
+      const feitos = t!.itens.map((it, i) => ({ exercicioId: it.exercicioId, cargaKg: t!.cargas[i], feedback: t!.feedback[i] }));
+      const ajuste = ajustarDepoisDoTreino(plano, t!.codigo, feitos, fimDeTreino, respostas);
+      notas = ajuste.notas;
+      setPlano(ajuste.plano);
+      await salvarPlano(ajuste.plano).catch(() => {});
+      await registrarFimDeTreino(t!.sessaoId, fimDeTreino, ajuste.respostas).catch(() => {});
     }
-    setFim(notas.length ? notas : ['Tudo no ponto: o próximo treino segue igual, com a progressão normal do plano.']);
+    await atualizarSessao(t!.sessaoId, { status: 'concluido' });
+    gravarTreinoAtivo(null);
+    await recarregar();
+    setSalvando(false);
+    setFechando(false);
+    setFim(notas);
   }
 
   const decorrido = (agora - t.inicio) / 1000;
@@ -239,8 +273,8 @@ export default function TreinoAoVivo() {
         );
       })}
 
-      <button className="botao" onClick={() => terminar('concluido')}>{atual < 0 ? 'Concluir treino' : 'Concluir mesmo assim'}</button>
-      <button className="link" onClick={() => terminar('abandonado')}>Parar e não contar este treino</button>
+      <button className="botao" onClick={() => setFechando(true)}>{atual < 0 ? 'Concluir treino' : 'Concluir mesmo assim'}</button>
+      <button className="link" onClick={abandonar}>Parar e não contar este treino</button>
 
       {descansoAte && (
         <div className="descanso">

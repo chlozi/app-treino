@@ -317,6 +317,26 @@ const rotas: Record<string, Rota> = {
     return json({ ok: true });
   },
 
+  // Fechamento do treino: guarda a sensação, as dores e o comentário. Dor nova entra no histórico.
+  'POST fim-treino': async (env, eu, req) => {
+    const b = (await req.json()) as { treinoId: string; sensacao: string; dores?: unknown; comentario?: string };
+    if (!['leve', 'no_ponto', 'pesado'].includes(b.sensacao)) throw new Erro(400, 'Conta como foi o treino.');
+    const dores = (Array.isArray(b.dores) ? b.dores : []).map((d) => String(d).slice(0, 30)).slice(0, 10);
+    const comentario = String(b.comentario ?? '').trim().slice(0, 1000);
+    await env.DB.prepare(
+      `INSERT INTO feedback_treino (treino_id, user_id, sensacao, dores, comentario)
+       SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM treinos WHERE id = ? AND user_id = ?)
+       ON CONFLICT (treino_id) DO UPDATE SET sensacao = excluded.sensacao, dores = excluded.dores, comentario = excluded.comentario`,
+    ).bind(b.treinoId, eu.id, b.sensacao, JSON.stringify(dores), comentario, b.treinoId, eu.id).run();
+    const r = await respostasDe(env, eu);
+    const novas = dores.filter((d) => r && !r.dores.includes(d));
+    if (r && novas.length) {
+      const atualizadas = { ...r, dores: [...r.dores.filter((d) => d !== 'Nenhum lugar'), ...novas] };
+      await env.DB.prepare('UPDATE respostas SET dados = ?, atualizado_em = ? WHERE user_id = ?').bind(JSON.stringify(atualizadas), agora(), eu.id).run();
+    }
+    return json({ ok: true });
+  },
+
   'GET ultimo-treino': async (env, eu) => {
     const r = await env.DB.prepare("SELECT treino_codigo FROM treinos WHERE user_id = ? AND status = 'concluido' ORDER BY iniciado_em DESC LIMIT 1")
       .bind(eu.id).first<{ treino_codigo: string }>();
@@ -391,7 +411,13 @@ const rotas: Record<string, Rota> = {
       const { results } = await env.DB.prepare('SELECT papel, texto FROM coach_mensagens WHERE user_id = ? ORDER BY id DESC LIMIT 12').bind(eu.id).all<{ papel: 'eu' | 'coach'; texto: string }>();
       resposta = await respostaDaCoach(
         env.AI,
-        { respostas: await respostasDe(env, eu), plano: await planoDe(env, eu), ultimaMenstruacao: await ultimaMenstruacao(env, eu) },
+        {
+          respostas: await respostasDe(env, eu), plano: await planoDe(env, eu), ultimaMenstruacao: await ultimaMenstruacao(env, eu),
+          ultimosTreinos: (await env.DB.prepare(
+            `SELECT t.treino_codigo AS codigo, f.sensacao, f.dores, f.comentario, f.criado_em
+             FROM feedback_treino f JOIN treinos t ON t.id = f.treino_id WHERE f.user_id = ? ORDER BY f.criado_em DESC LIMIT 3`,
+          ).bind(eu.id).all()).results,
+        },
         results.reverse(),
         pergunta,
       );

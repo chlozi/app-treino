@@ -1,7 +1,7 @@
 import { POR_ID } from './biblioteca.ts';
 import { forcaPorTempo } from './planejador.ts';
-import { cuidadosDe, substituto } from './regras.ts';
-import type { CheckIn, Feedback, ItemTreino, Respostas, Treino } from './types.ts';
+import { conferirPlano, cuidadosDe, substituto } from './regras.ts';
+import type { CheckIn, Feedback, ItemTreino, Plano, Respostas, Treino } from './types.ts';
 
 export type FaseCiclo = 'menstruacao' | 'folicular' | 'ovulacao' | 'lutea';
 
@@ -100,4 +100,73 @@ export function aplicarFeedback(it: ItemTreino, fb: Feedback, r: Respostas): { i
 
 function arred(kg: number) {
   return Math.round(kg * 2) / 2;
+}
+
+// ---------------------------------------------------------------------------
+// Fechamento do treino: o feedback do fim ajusta o próximo treino.
+
+export type Sensacao = 'leve' | 'no_ponto' | 'pesado';
+
+export interface FimDeTreino {
+  sensacao: Sensacao;
+  /** Lugares onde doeu hoje (mesmos rótulos do questionário). */
+  dores: string[];
+  comentario: string;
+}
+
+export interface ExercicioFeito {
+  exercicioId: string;
+  cargaKg: number;
+  feedback: Feedback | null;
+}
+
+/**
+ * Leva o treino de hoje para o plano: carga usada, feedback de cada exercício e a sensação geral.
+ * Sensação "leve" sobe a carga dos exercícios de força sem feedback próprio; "pesado" alivia.
+ * Dor nova entra no histórico e troca, no plano inteiro, o que deixou de ser seguro.
+ */
+export function ajustarDepoisDoTreino(
+  plano: Plano,
+  codigo: string,
+  feitos: ExercicioFeito[],
+  fim: FimDeTreino,
+  r: Respostas,
+): { plano: Plano; respostas: Respostas; notas: string[] } {
+  const notas: string[] = [];
+  const doresNovas = fim.dores.filter((d) => d && !r.dores.includes(d));
+  const respostas: Respostas = doresNovas.length
+    ? { ...r, dores: [...r.dores.filter((d) => d !== 'Nenhum lugar'), ...doresNovas] }
+    : r;
+
+  let novo: Plano = structuredClone(plano);
+  const treino = novo.treinos.find((t) => t.codigo === codigo);
+  if (treino) {
+    for (const f of feitos) {
+      const pos = treino.itens.findIndex((x) => x.exercicioId === f.exercicioId);
+      if (pos < 0) continue;
+      let item = { ...treino.itens[pos], cargaKg: f.cargaKg };
+      const ehForca = POR_ID[f.exercicioId]?.bloco === 'Força';
+      const fb: Feedback | null = f.feedback ?? (ehForca && fim.sensacao === 'leve' ? 'facil' : ehForca && fim.sensacao === 'pesado' ? 'dificil' : null);
+      if (fb && fb !== 'no_ponto') {
+        const r2 = aplicarFeedback(item, fb, respostas);
+        item = r2.item;
+        notas.push(r2.nota);
+      }
+      treino.itens[pos] = item;
+    }
+  }
+
+  if (doresNovas.length) {
+    const conferido = conferirPlano(novo, respostas);
+    novo = conferido.plano;
+    notas.push(`Anotei dor em ${doresNovas.join(', ').toLowerCase()}. Os próximos treinos evitam o que pode piorar.`);
+    notas.push(...conferido.correcoes);
+    notas.push('Se a dor continuar, procure um fisioterapeuta.');
+  }
+  const doresRepetidas = fim.dores.filter((d) => d && r.dores.includes(d));
+  if (doresRepetidas.length) {
+    notas.push(`Dor de novo em ${doresRepetidas.join(', ').toLowerCase()}: anotei pra coach acompanhar. Se continuar, procure um fisioterapeuta.`);
+  }
+  if (!notas.length) notas.push('Tudo no ponto: o próximo treino segue igual, com a progressão normal do plano.');
+  return { plano: novo, respostas, notas };
 }

@@ -175,3 +175,12 @@ label { font-size: 14px; font-weight: 600; display: block; }
 .convite-novo { text-align: center; margin-top: 12px; }
 .codigo.grande { display: block; font-size: 30px; margin: 6px 0; }
 .centralizado { text-align: center; }
+
+/* Instalar o app */
+.instalar-topo { display: flex; gap: 12px; align-items: center; }
+.instalar-topo > span:nth-child(2) { flex: 1; }
+.fechar { font-size: 22px; color: var(--suave); padding: 0 6px; }
+.passos { padding-left: 22px; margin: 12px 0 0; }
+.passos li { margin: 10px 0; }
+.icone-compartilhar { display: inline-block; border: 1.5px solid var(--primaria); color: var(--primaria); border-radius: 6px; padding: 0 5px; font-size: 13px; }
+.aviso { background: #fff7e0; border-radius: 10px; padding: 10px 12px; font-size: 14px; margin: 12px 0 0; }

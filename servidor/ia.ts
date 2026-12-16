@@ -160,7 +160,7 @@ export async function planoComIA(ai: Ai, r: Respostas): Promise<{ plano: Plano; 
 
 export async function respostaDaCoach(
   ai: Ai,
-  contexto: { respostas: Respostas | null; plano: Plano | null; ultimaMenstruacao: string | null },
+  contexto: { respostas: Respostas | null; plano: Plano | null; ultimaMenstruacao: string | null; ultimosTreinos?: unknown[] },
   historico: { papel: 'eu' | 'coach'; texto: string }[],
   mensagem: string,
 ): Promise<string> {
@@ -170,6 +170,7 @@ Você não é médica: diante de dor forte, lesão ou sintoma estranho, oriente 
 Perfil dela: ${JSON.stringify(contexto.respostas ?? {})}
 Plano atual:\n${resumo ?? 'ainda sem plano'}
 Última menstruação registrada: ${contexto.ultimaMenstruacao ?? 'não registrada'}
+Como foram os últimos treinos (sensação, dores, comentário dela): ${JSON.stringify(contexto.ultimosTreinos ?? [])}
 Hoje: ${new Date().toISOString().slice(0, 10)}`;
   const mensagens: Mensagem[] = historico.map((m) => ({ role: m.papel === 'eu' ? 'user' as const : 'assistant' as const, content: m.texto }));
   while (mensagens.length && mensagens[0].role !== 'user') mensagens.shift();
