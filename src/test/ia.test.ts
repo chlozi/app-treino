@@ -59,6 +59,15 @@ describe('troca válida', () => {
     const item = p.plano.treinos[0].itens.find((i) => i.exercicioId === entra.id)!;
     expect(item).toBeTruthy();
     expect(item.series).toBe(forcaA.series);
-    expect(p.correcoes[0]).toContain('combina com você');
+    expect(p.correcoes[0]).toContain('Combina com você');
+  });
+});
+
+describe('limpeza de texto', () => {
+  it('troca inglês solto, tira vírgula inicial e fecha com ponto', async () => {
+    const { limparFrase } = await import('../../servidor/ia.ts');
+    expect(limparFrase(', You tem experiência em ballet')).toBe('Você tem experiência em ballet.');
+    expect(limparFrase('com exercícios que protegem your joelho')).toBe('Com exercícios que protegem seu joelho.');
+    expect(limparFrase('Tudo certo!')).toBe('Tudo certo!');
   });
 });

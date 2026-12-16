@@ -67,12 +67,18 @@ interface RespostaIA {
   porQue?: { exercicioId?: unknown; texto?: unknown }[];
 }
 
+/** Limpa uma frase da IA: tira pontuação solta no começo, palavras em inglês comuns, e fecha com ponto. */
+export function limparFrase(v: unknown): string {
+  let t = String(v ?? '').trim().replace(/^[,;.:\s-]+/, '').replace(/\s+/g, ' ');
+  t = t.replace(/\bYou\b/g, 'Você').replace(/\byou\b/g, 'você').replace(/\bYour\b/g, 'Seu').replace(/\byour\b/g, 'seu');
+  if (!t) return '';
+  t = t[0].toUpperCase() + t.slice(1);
+  if (!/[.!?]$/.test(t)) t += '.';
+  return t;
+}
+
 function frases(v: unknown): string[] {
-  return (Array.isArray(v) ? v : [])
-    .map((x) => String(x ?? '').trim().replace(/^[,;.\s-]+/, ''))
-    .filter((x) => x.length > 8)
-    .map((x) => x[0].toUpperCase() + x.slice(1))
-    .slice(0, 5);
+  return (Array.isArray(v) ? v : []).map(limparFrase).filter((x) => x.length > 8).slice(0, 5);
 }
 
 /** Aplica a personalização da IA sobre o plano das regras. Exportado para testes. */
@@ -93,24 +99,24 @@ export function aplicarPersonalizacao(r: Respostas, bruto: RespostaIA): { plano:
       if (pos < 0 || treino.itens.some((i) => i.exercicioId === entra.id)) continue;
       const it = treino.itens[pos];
       const alvo = entra.tipo === sai.tipo ? it.alvo : entra.tipo === 'tempo' ? 40 : 12;
-      const motivo = String(t?.motivo ?? '').trim().replace(/^[,;.\s-]+/, '');
+      const motivo = limparFrase(t?.motivo);
       // A explicação do exercício antigo não serve mais: usa o motivo da troca até a IA mandar outra.
-      const porQueTroca = motivo.length > 8 ? motivo[0].toUpperCase() + motivo.slice(1) : `Escolhido no lugar de ${sai.nome} pensando em você.`;
+      const porQueTroca = motivo.length > 8 ? motivo : `Escolhido no lugar de ${sai.nome} pensando em você.`;
       treino.itens[pos] = { ...it, exercicioId: entra.id, alvo, cargaKg: entra.cargaInicial, porQue: porQueTroca };
       trocasFeitas++;
-      notas.push(`Treino ${treino.codigo}: ${sai.nome} → ${entra.nome}${motivo ? ` (${motivo})` : ''}.`);
+      notas.push(`Treino ${treino.codigo}: ${sai.nome} → ${entra.nome}${motivo ? ` (${motivo.replace(/\.$/, '')})` : ''}.`);
       break;
     }
   }
 
   const porQue = new Map<string, string>();
   for (const p of Array.isArray(bruto.porQue) ? bruto.porQue : []) {
-    const texto = String(p?.texto ?? '').trim().replace(/^[,;.\s-]+/, '');
+    const texto = limparFrase(p?.texto);
     if (POR_ID[String(p?.exercicioId ?? '')] && texto.length > 8) porQue.set(String(p.exercicioId), texto.slice(0, 200));
   }
   for (const t of base.treinos) for (const it of t.itens) {
     const novo = porQue.get(it.exercicioId);
-    if (novo) it.porQue = novo[0].toUpperCase() + novo.slice(1);
+    if (novo) it.porQue = novo;
   }
 
   const entendimento = frases(bruto.entendimento);
