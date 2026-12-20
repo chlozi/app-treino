@@ -25,7 +25,7 @@ function vibrar() {
 }
 
 export default function TreinoAoVivo() {
-  const { plano, respostas, setPlano, recarregar } = useApp();
+  const { plano, respostas, setPlano } = useApp();
   const nav = useNavigate();
   const [t, setT] = useState<TreinoAtivo | null>(() => lerTreinoAtivo());
   const [agora, setAgora] = useState(Date.now());
@@ -46,7 +46,7 @@ export default function TreinoAoVivo() {
   const atualRef = useRef(-1);
 
   useEffect(() => {
-    const i = setInterval(() => setAgora(Date.now()), 500);
+    const i = setInterval(() => setAgora(Date.now()), 1000);
     return () => clearInterval(i);
   }, []);
 
@@ -183,7 +183,6 @@ export default function TreinoAoVivo() {
     }
     await atualizarSessao(t!.sessaoId, { status: 'concluido' });
     gravarTreinoAtivo(null);
-    await recarregar();
     setSalvando(false);
     setFechando(false);
     setFim(notas);

@@ -94,17 +94,78 @@ function id() {
 
 const BASE = import.meta.env.BASE_URL + 'api/';
 
-async function api<T>(metodo: string, caminho: string, corpo?: unknown): Promise<T> {
+/** Falha de rede (sem sinal, demorou demais). Diferente de um erro que o servidor respondeu. */
+class SemRede extends Error {}
+
+async function api<T>(metodo: string, caminho: string, corpo?: unknown, limiteMs = 15_000): Promise<T> {
   const token = local.ler<string | null>('token', null);
-  const resp = await fetch(BASE + caminho, {
-    method: metodo,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: corpo === undefined ? undefined : JSON.stringify(corpo),
-  });
+  // Sinal ruim na academia não pode deixar o app esperando pra sempre.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), limiteMs);
+  let resp: Response;
+  try {
+    resp = await fetch(BASE + caminho, {
+      method: metodo,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      signal: ctrl.signal,
+    });
+  } catch {
+    throw new SemRede('Sem conexão agora. Tenta de novo quando o sinal voltar.');
+  } finally {
+    clearTimeout(timer);
+  }
   const dados = (await resp.json().catch(() => ({}))) as T & { erro?: string };
   if (resp.status === 401 && token && !caminho.startsWith('entrar')) local.apagar('token');
   if (!resp.ok) throw new Error(dados.erro ?? 'Não consegui falar com o servidor. Tenta de novo.');
   return dados;
+}
+
+// ---------------------------------------------------------------------------
+// Fila do treino: tudo que acontece durante o treino é guardado no aparelho e enviado
+// em ordem quando dá. Assim o treino nunca trava esperando a internet.
+
+interface Pendente {
+  metodo: string;
+  caminho: string;
+  corpo?: unknown;
+}
+
+let enviando = false;
+
+function enfileirar(metodo: string, caminho: string, corpo?: unknown) {
+  if (modoDemo) return;
+  local.gravar('pendentes', [...local.ler<Pendente[]>('pendentes', []), { metodo, caminho, corpo }]);
+  void enviarPendentes();
+}
+
+/** Envia o que ficou guardado. Para na primeira falha de rede e tenta de novo depois. */
+export async function enviarPendentes(): Promise<void> {
+  if (modoDemo || enviando) return;
+  enviando = true;
+  try {
+    for (;;) {
+      const fila = local.ler<Pendente[]>('pendentes', []);
+      if (!fila.length) break;
+      try {
+        await api(fila[0].metodo, fila[0].caminho, fila[0].corpo);
+      } catch (e) {
+        if (e instanceof SemRede) break; // tenta de novo mais tarde
+        // O servidor recusou (dado inválido): descarta para não travar a fila.
+      }
+      local.gravar('pendentes', local.ler<Pendente[]>('pendentes', []).slice(1));
+    }
+  } finally {
+    enviando = false;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => void enviarPendentes());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void enviarPendentes();
+  });
+  setInterval(() => void enviarPendentes(), 30_000);
 }
 
 /** O app publicado de verdade nunca cai em modo demonstração por causa de uma falha de rede. */
@@ -126,6 +187,12 @@ export async function detectarServidor(): Promise<void> {
       // tenta de novo
     }
     await new Promise((ok) => setTimeout(ok, 1500));
+  }
+  // Sem sinal, mas já entrou neste aparelho antes: abre com o que está guardado.
+  if (!demoPermitido && local.ler('token', null) && local.ler('cache_eu', null)) {
+    modoDemo = false;
+    semConexao = false;
+    return;
   }
   modoDemo = demoPermitido;
   semConexao = !demoPermitido;
@@ -151,6 +218,7 @@ export async function criarConta(d: { usuario: string; nome: string; senha: stri
 
 export async function entrar(usuario: string, senha: string) {
   const { token } = await api<{ token: string }>('POST', 'entrar', { usuario, senha });
+  local.apagar('cache_eu');
   local.gravar('token', token);
 }
 
@@ -161,8 +229,11 @@ export async function trocarSenhaComCodigo(usuario: string, codigo: string, senh
 
 export async function sair() {
   if (modoDemo) return local.apagar('perfil');
+  await enviarPendentes();
   await api('POST', 'sair').catch(() => {});
   local.apagar('token');
+  local.apagar('cache_eu');
+  local.apagar('pendentes');
 }
 
 export async function apagarMinhaConta() {
@@ -177,8 +248,15 @@ export async function carregarTudo(): Promise<{ perfil: Perfil | null; respostas
   }
   if (!local.ler('token', null)) return { perfil: null, respostas: null, plano: null };
   try {
-    return await api('GET', 'eu');
-  } catch {
+    const tudo = await api<{ perfil: Perfil | null; respostas: Respostas | null; plano: Plano | null }>('GET', 'eu');
+    // Com algo ainda na fila, o plano do aparelho é o mais novo.
+    if (local.ler<Pendente[]>('pendentes', []).some((p) => p.caminho === 'plano')) tudo.plano = local.ler('cache_eu', tudo).plano ?? tudo.plano;
+    local.gravar('cache_eu', tudo);
+    return tudo;
+  } catch (e) {
+    // Sem rede: usa o que ficou guardado, em vez de parecer que saiu da conta.
+    const cache = local.ler<{ perfil: Perfil | null; respostas: Respostas | null; plano: Plano | null } | null>('cache_eu', null);
+    if (e instanceof SemRede && cache && local.ler('token', null)) return cache;
     return { perfil: null, respostas: null, plano: null };
   }
 }
@@ -227,7 +305,9 @@ export async function gerarPlano(respostas: Respostas): Promise<{ plano: Plano; 
 
 export async function salvarPlano(plano: Plano) {
   if (modoDemo) return local.gravar('plano', plano);
-  await api('PUT', 'plano', { plano });
+  const cache = local.ler<Record<string, unknown> | null>('cache_eu', null);
+  if (cache) local.gravar('cache_eu', { ...cache, plano });
+  enfileirar('PUT', 'plano', { plano });
 }
 
 // ---------------------------------------------------------------------------
@@ -262,7 +342,7 @@ export async function iniciarSessao(perfil: Perfil, codigo: string, nome: string
     local.gravar('treinos', [nova, ...local.ler<LinhaTreino[]>('treinos', [])].slice(0, 100));
     return novoId;
   }
-  await api('POST', 'treinos', { id: novoId, codigo, nome, local: localTreino, total });
+  enfileirar('POST', 'treinos', { id: novoId, codigo, nome, local: localTreino, total });
   return novoId;
 }
 
@@ -271,17 +351,17 @@ export async function atualizarSessao(treinoId: string, mudanca: { exercicio_atu
     const extra = mudanca.status && mudanca.status !== 'treinando' ? { terminado_em: new Date().toISOString() } : {};
     return local.gravar('treinos', local.ler<LinhaTreino[]>('treinos', []).map((s) => (s.id === treinoId ? { ...s, ...mudanca, ...extra } : s)));
   }
-  await api('PATCH', `treinos/${treinoId}`, mudanca).catch(() => {});
+  enfileirar('PATCH', `treinos/${treinoId}`, mudanca);
 }
 
 export async function registrarSerie(treinoId: string, exercicioId: string, serie: number, valores: { reps?: number; segundos?: number; cargaKg?: number }) {
   if (modoDemo) return;
-  await api('POST', 'series', { treinoId, exercicioId, serie, ...valores }).catch(() => {});
+  enfileirar('POST', 'series', { treinoId, exercicioId, serie, ...valores });
 }
 
 export async function registrarFeedbackExercicio(treinoId: string, exercicioId: string, feedback: Feedback) {
   if (modoDemo) return;
-  await api('POST', 'feedback-exercicio', { treinoId, exercicioId, feedback }).catch(() => {});
+  enfileirar('POST', 'feedback-exercicio', { treinoId, exercicioId, feedback });
 }
 
 // ---------------------------------------------------------------------------
@@ -348,7 +428,7 @@ export async function prontidaoOura(): Promise<{ score: number; dia: string } | 
 /** Fechamento do treino. No modo demonstração, a dor nova entra nas respostas do aparelho. */
 export async function registrarFimDeTreino(treinoId: string, fim: FimDeTreino, respostasNovas: Respostas) {
   if (modoDemo) return local.gravar('respostas', respostasNovas);
-  await api('POST', 'fim-treino', { treinoId, ...fim });
+  enfileirar('POST', 'fim-treino', { treinoId, ...fim });
 }
 
 /** Código do último treino concluído, para sugerir o próximo da rotina. */
@@ -362,7 +442,9 @@ export async function sessoesDoGrupo(perfil: Perfil): Promise<Sessao[]> {
   const linhas = modoDemo
     ? local.ler<LinhaTreino[]>('treinos', []).filter((s) => s.status !== 'abandonado').slice(0, 30)
     : (await api<{ treinos: LinhaTreino[] }>('GET', 'painel')).treinos;
-  return linhas.map((l) => ({
+  // Quem fechou o app no meio do treino não fica "treinando" pra sempre.
+  const velho = Date.now() - 4 * 3600_000;
+  return linhas.filter((l) => !(l.status === 'treinando' && Date.parse(l.iniciado_em) < velho)).map((l) => ({
     id: l.id, userId: l.user_id, treinoCodigo: l.treino_codigo, treinoNome: l.treino_nome, local: l.local,
     status: l.status, exercicioAtual: l.exercicio_atual, totalExercicios: l.total_exercicios,
     iniciadoEm: l.iniciado_em, terminadoEm: l.terminado_em,
