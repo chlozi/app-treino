@@ -116,6 +116,8 @@ async function api<T>(metodo: string, caminho: string, corpo?: unknown, limiteMs
     clearTimeout(timer);
   }
   const dados = (await resp.json().catch(() => ({}))) as T & { erro?: string };
+  // Erro passageiro do Cloudflare (ex.: 522) ou excesso de pedidos: trata como sem rede, pra fila tentar de novo.
+  if (resp.status >= 502 || resp.status === 429) throw new SemRede('O servidor não respondeu agora. Tenta de novo daqui a pouco.');
   if (resp.status === 401 && token && !caminho.startsWith('entrar')) local.apagar('token');
   if (!resp.ok) throw new Error(dados.erro ?? 'Não consegui falar com o servidor. Tenta de novo.');
   return dados;
@@ -250,7 +252,10 @@ export async function carregarTudo(): Promise<{ perfil: Perfil | null; respostas
   try {
     const tudo = await api<{ perfil: Perfil | null; respostas: Respostas | null; plano: Plano | null }>('GET', 'eu');
     // Com algo ainda na fila, o plano do aparelho é o mais novo.
-    if (local.ler<Pendente[]>('pendentes', []).some((p) => p.caminho === 'plano')) tudo.plano = local.ler('cache_eu', tudo).plano ?? tudo.plano;
+    const fila = local.ler<Pendente[]>('pendentes', []);
+    const guardado = local.ler('cache_eu', tudo);
+    if (fila.some((p) => p.caminho === 'plano')) tudo.plano = guardado.plano ?? tudo.plano;
+    if (fila.some((p) => p.caminho === 'fim-treino')) tudo.respostas = guardado.respostas ?? tudo.respostas;
     local.gravar('cache_eu', tudo);
     return tudo;
   } catch (e) {
@@ -428,6 +433,9 @@ export async function prontidaoOura(): Promise<{ score: number; dia: string } | 
 /** Fechamento do treino. No modo demonstração, a dor nova entra nas respostas do aparelho. */
 export async function registrarFimDeTreino(treinoId: string, fim: FimDeTreino, respostasNovas: Respostas) {
   if (modoDemo) return local.gravar('respostas', respostasNovas);
+  // A dor nova vale já no aparelho, mesmo antes de chegar ao servidor.
+  const cache = local.ler<Record<string, unknown> | null>('cache_eu', null);
+  if (cache) local.gravar('cache_eu', { ...cache, respostas: respostasNovas });
   enfileirar('POST', 'fim-treino', { treinoId, ...fim });
 }
 

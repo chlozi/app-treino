@@ -20,9 +20,10 @@ function duracao(s: Sessao) {
 export default function Amigas() {
   const { perfil } = useApp();
   const [sessoes, setSessoes] = useState<Sessao[]>([]);
+  const [semSinal, setSemSinal] = useState(false);
 
   const carregar = useCallback(() => {
-    if (perfil) sessoesDoGrupo(perfil).then(setSessoes);
+    if (perfil) sessoesDoGrupo(perfil).then((s) => { setSessoes(s); setSemSinal(false); }).catch(() => setSemSinal(true));
   }, [perfil]);
 
   useEffect(() => {
@@ -48,6 +49,7 @@ export default function Amigas() {
       <h1>{perfil?.grupoNome ?? 'Amigas'}</h1>
       {modoDemo && <div className="cartao"><p>No modo demonstração você vê só os seus treinos.</p></div>}
 
+      {semSinal && <div className="cartao"><p>Sem conexão agora. Assim que o sinal voltar, as amigas aparecem aqui.</p></div>}
       {treinando.length > 0 && <h3>Treinando agora</h3>}
       {treinando.map((s) => (
         <div key={s.id} className="cartao ao-vivo-cartao">
@@ -82,7 +84,7 @@ export default function Amigas() {
       )}
 
       <h3>Atividade</h3>
-      {feitas.length === 0 && <p className="nota">Ninguém treinou nos últimos 7 dias ainda. Que tal ser a primeira?</p>}
+      {feitas.length === 0 && !semSinal && <p className="nota">Ninguém treinou nos últimos 7 dias ainda. Que tal ser a primeira?</p>}
       {feitas.map((s) => (
         <div key={s.id} className="cartao linha-amiga">
           <span className="avatar">{s.nome[0]}</span>

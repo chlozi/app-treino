@@ -10,6 +10,7 @@ interface Estado {
   /** abrindo = true ao abrir o app ou entrar na conta: quem já tem plano vai para o Início. */
   recarregar: (abrindo?: boolean) => Promise<void>;
   setPlano: (p: Plano) => void;
+  setRespostas: (r: Respostas) => void;
 }
 
 const Ctx = createContext<Estado | null>(null);
@@ -33,7 +34,7 @@ export function ProvedorApp({ children }: { children: ReactNode }) {
     detectarServidor().then(() => recarregar(true));
   }, [recarregar]);
 
-  return <Ctx.Provider value={{ carregando, perfil, respostas, plano, recarregar, setPlano }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ carregando, perfil, respostas, plano, recarregar, setPlano, setRespostas }}>{children}</Ctx.Provider>;
 }
 
 export function useApp() {

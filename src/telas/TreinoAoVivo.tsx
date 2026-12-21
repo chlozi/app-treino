@@ -25,7 +25,7 @@ function vibrar() {
 }
 
 export default function TreinoAoVivo() {
-  const { plano, respostas, setPlano } = useApp();
+  const { plano, respostas, setPlano, setRespostas } = useApp();
   const nav = useNavigate();
   const [t, setT] = useState<TreinoAtivo | null>(() => lerTreinoAtivo());
   const [agora, setAgora] = useState(Date.now());
@@ -178,6 +178,7 @@ export default function TreinoAoVivo() {
       const ajuste = ajustarDepoisDoTreino(plano, t!.codigo, feitos, fimDeTreino, respostas);
       notas = ajuste.notas;
       setPlano(ajuste.plano);
+      setRespostas(ajuste.respostas);
       await salvarPlano(ajuste.plano).catch(() => {});
       await registrarFimDeTreino(t!.sessaoId, fimDeTreino, ajuste.respostas).catch(() => {});
     }
